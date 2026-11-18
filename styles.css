@@ -48,6 +48,12 @@
   box-sizing: border-box
 }
 
+/* Base Layer: HTML5 Semantic Invariant Enforcement
+   Guarantees that [hidden] always wins over component-level display: flex/grid */
+[hidden] {
+  display: none !important;
+}
+
 html {
   scroll-behavior: smooth;
   overflow-x: clip
@@ -345,8 +351,10 @@ p {
   flex: 1 1 auto;
   align-items: center;
   justify-content: center;
+  justify-content: flex-start;
   gap: clamp(0.2rem, 0.75vw, 0.65rem);
   min-width: 0;
+  overflow: hidden;
   margin: 0 auto;
 }
 
@@ -381,8 +389,11 @@ p {
   display: flex;
   align-items: center;
   justify-content: center;
+  justify-content: flex-start;
   gap: clamp(.35rem, 1.1vw, 1.25rem);
   flex-wrap: nowrap
+  flex-wrap: nowrap;
+  overflow: hidden
 }
 
 .nav a {
@@ -7034,6 +7045,17 @@ img {
     .nav a[href="contact.html"] {
       display: none !important;
     }
+  }
+
+  /* Intrinsic dynamic handover: when header is collapsed due to i18n/viewport constraint,
+     hide desktop nav cleanly and surface the hamburger without layout collision */
+  .site-header.nav-collapsed .header-inner .nav,
+  .site-header.nav-collapsed .nav {
+    display: none !important;
+  }
+
+  .site-header.nav-collapsed .hamburger {
+    display: flex !important;
   }
 
   .hamburger {

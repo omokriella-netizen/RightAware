@@ -12,6 +12,20 @@
   const MAX_SESSIONS = 20;
   const MAX_MESSAGES_PER_SESSION = 30;
   const TTL_MS = 24 * 60 * 60 * 1000; // 24-hour sliding window TTL
+  const LEASE_DURATION_MS = 60 * 1000; // 60s max in-flight inference lease
+
+  function getTabId(){
+    try {
+      var id = sessionStorage.getItem("ra_tab_id");
+      if(!id){
+        id = "tab_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+        sessionStorage.setItem("ra_tab_id", id);
+      }
+      return id;
+    } catch(_) {
+      return "tab_default";
+    }
+  }
 
   function getSessionsKey(){
     try {
@@ -192,6 +206,7 @@
       var msg = {
         id: "msg_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
         role: role === "user" ? "user" : "assistant",
+        status: "complete",
         text: String(text || "").slice(0, 4000),
         links: Array.isArray(links) ? links.slice(0, 6) : [],
         sourceLabel: sourceLabel || "",
@@ -202,6 +217,104 @@
       session.messages.push(msg);
       this.saveSession(session);
       return session;
+    },
+
+    getTabId: getTabId,
+
+    createTurn: function(prompt, timeStr){
+      var activeId = this.getActiveSessionId();
+      var session = activeId ? this.getSession(activeId) : null;
+      if(!session){
+        session = this.createSession(prompt);
+      } else if(session.messages.length === 0){
+        session.title = deriveTitle(prompt);
+      }
+
+      var turnId = "turn_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+      var tabId = getTabId();
+      var now = Date.now();
+
+      var userMsg = {
+        id: "msg_" + now + "_u",
+        turnId: turnId,
+        role: "user",
+        status: "complete",
+        text: String(prompt || "").slice(0, 4000),
+        links: [],
+        sourceLabel: "",
+        timestamp: timeStr || "",
+        createdAt: now
+      };
+
+      var assistantMsg = {
+        id: "msg_" + now + "_a",
+        turnId: turnId,
+        role: "assistant",
+        status: "pending",
+        text: "",
+        links: [],
+        sourceLabel: "RightAware AI",
+        timestamp: "",
+        ownerTabId: tabId,
+        leaseExpiresAt: now + LEASE_DURATION_MS,
+        createdAt: now
+      };
+
+      session.messages.push(userMsg, assistantMsg);
+      this.saveSession(session);
+      return { turnId: turnId, userMsg: userMsg, assistantMsg: assistantMsg, session: session };
+    },
+
+    updateTurnAssistant: function(turnId, status, payload){
+      if(!turnId) return null;
+      var activeId = this.getActiveSessionId();
+      var session = activeId ? this.getSession(activeId) : null;
+      if(!session || !Array.isArray(session.messages)) return null;
+
+      for(var i = session.messages.length - 1; i >= 0; i--){
+        var m = session.messages[i];
+        if(m.turnId === turnId && m.role === "assistant"){
+          m.status = status; // "complete" or "failed"
+          if(payload){
+            if(payload.text != null) m.text = payload.text;
+            if(payload.links != null) m.links = payload.links;
+            if(payload.sourceLabel != null) m.sourceLabel = payload.sourceLabel;
+            if(payload.timestamp != null) m.timestamp = payload.timestamp;
+            if(payload.error != null) m.error = payload.error;
+          }
+          m.settledAt = Date.now();
+          this.saveSession(session);
+          return m;
+        }
+      }
+      return null;
+    },
+
+    recoverOrphanTurns: function(){
+      var activeId = this.getActiveSessionId();
+      var session = activeId ? this.getSession(activeId) : null;
+      if(!session || !Array.isArray(session.messages)) return false;
+
+      var currentTabId = getTabId();
+      var now = Date.now();
+      var changed = false;
+
+      session.messages.forEach(function(m){
+        if(m.role === "assistant" && m.status === "pending"){
+          // Only recover if owned by this tab or lease has expired (>60s)
+          if(m.ownerTabId === currentTabId || (m.leaseExpiresAt && now > m.leaseExpiresAt)){
+            m.status = "failed";
+            m.text = m.text || "Inquiry interrupted before completion.";
+            m.error = { code: "INTERRUPTED", message: "Inquiry was interrupted by page navigation or connection loss.", retryable: true };
+            changed = true;
+          }
+        }
+      });
+
+      if(changed){
+        this.saveSession(session);
+      }
+      return changed;
     },
 
     /* ---------------------------------------------------------

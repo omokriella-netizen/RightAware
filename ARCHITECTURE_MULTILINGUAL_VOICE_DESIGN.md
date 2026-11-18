@@ -469,6 +469,22 @@ serve(async (req: Request) => {
 
     // 1. Compute Deterministic Content Hash on normalized phonetic text
     const rawKey = `${language}:${resolvedVoice}:${text.trim().toLowerCase()}`;
+    // STEP 1: Normalize citations and numbers (indigenous languages expand to local phonetics; English expands to natural spoken English)
+    const phoneticText = (language === "en")
+      ? text
+          .replace(/\[?(?:Section|S\.)\s*(\d+)(?:\(([a-zA-Z0-9]+)\))?,\s*([^\]\n]+)\]?/gi, (_, sec, sub, stat) => {
+            return `Section ${sec}${sub ? ` subsection ${sub}` : ""} of the ${stat.trim()}`;
+          })
+          .replace(/[\[\]\(\)]/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+      : normalizeCitationsForTTS(text, language);
+
+    // STEP 2: Apply sentence-boundary chunking to guarantee < 750 characters
+    const safeSpokenText = getSafeTTSChunk(phoneticText, 750);
+
+    // STEP 3: Compute deterministic contentHash from the ACTUAL spoken payload
+    const rawKey = `${language}:${resolvedVoice}:${safeSpokenText.toLowerCase()}`;
     const hashBuffer = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawKey));
     const contentHash = Array.from(new Uint8Array(hashBuffer))
       .map((b) => b.toString(16).padStart(2, "0"))
@@ -545,6 +561,7 @@ serve(async (req: Request) => {
         body: JSON.stringify({
           model: "naija-tts",
           input: safeText,
+          input: safeSpokenText,
           voice: resolvedVoice,
           language: langConfig.language,
           response_format: "mp3",

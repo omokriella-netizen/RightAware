@@ -86,9 +86,6 @@
       demo: true,
       isFallback: true,
       sourceLabel: lang === "yo" ? "Ìtọ́sọ́nà Tí A Fọwọ́sí" : "Verified RightAware Guide"
-      demo: true,
-      isFallback: true,
-      sourceLabel: "Verified RightAware Guide"
     };
   }
   const AI = {
@@ -116,6 +113,9 @@
           if(tok){
             headers["Authorization"] = "Bearer " + tok;
             this._authNeeded = false;
+          }
+          if(opts.turnId){
+            headers["X-Idempotency-Key"] = String(opts.turnId);
           }
 
           const needAuth = function(customText){
@@ -150,6 +150,7 @@
             message: m,
             lang: activeLang,
             language: activeLang,
+            turnId: opts.turnId || undefined,
             context: opts.context || undefined,
             history: Array.isArray(opts.history) ? opts.history.slice(-6) : undefined
           };

@@ -348,6 +348,78 @@
     hydrateDesktopNav();
     hydrateMobileNav();
 
+    // Intrinsic Responsive Navigation Budgeting (Hysteresis & Container-Observation)
+    function setupNavResponsiveBudget(){
+      var header = document.querySelector(".site-header");
+      var headerInner = document.querySelector(".header-inner");
+      var nav = document.getElementById("mainNav") || document.querySelector("header .nav");
+      var logo = document.querySelector(".header-inner .logo");
+      var actions = document.querySelector(".header-inner .header-actions");
+      if(!header || !headerInner || !nav || !logo || !actions) return;
+
+      var cachedNavWidth = 0;
+      var isCollapsed = false;
+
+      function measureNavWidth(){
+        var clone = nav.cloneNode(true);
+        clone.style.cssText = "position:absolute!important;visibility:hidden!important;display:flex!important;flex-wrap:nowrap!important;width:max-content!important;left:-9999px!important;top:0!important;";
+        document.body.appendChild(clone);
+        var w = clone.offsetWidth || 0;
+        document.body.removeChild(clone);
+        return w;
+      }
+
+      function updateNavWidth(){
+        cachedNavWidth = measureNavWidth();
+        evaluateBudget();
+      }
+
+      function evaluateBudget(){
+        if(window.innerWidth <= 860){
+          if(isCollapsed){
+            isCollapsed = false;
+            header.classList.remove("nav-collapsed");
+          }
+          return;
+        }
+
+        if(!cachedNavWidth) cachedNavWidth = measureNavWidth();
+        var containerWidth = headerInner.clientWidth || 0;
+        if(!containerWidth) return;
+
+        var logoW = logo.offsetWidth || 140;
+        var actionsW = actions.offsetWidth || 480;
+        var safetyGaps = 36;
+        var available = containerWidth - (logoW + actionsW + safetyGaps);
+
+        // Hysteresis guard: collapse when available < cachedNavWidth; uncollapse only with +24px buffer
+        if(!isCollapsed && available < cachedNavWidth){
+          isCollapsed = true;
+          header.classList.add("nav-collapsed");
+        } else if(isCollapsed && available >= (cachedNavWidth + 24)){
+          isCollapsed = false;
+          header.classList.remove("nav-collapsed");
+        }
+      }
+
+      updateNavWidth();
+
+      if(typeof ResizeObserver !== "undefined"){
+        var ro = new ResizeObserver(function(){
+          evaluateBudget();
+        });
+        ro.observe(headerInner);
+      } else {
+        window.addEventListener("resize", evaluateBudget, { passive: true });
+      }
+
+      document.addEventListener("ra:langchange", function(){
+        setTimeout(updateNavWidth, 60);
+      });
+    }
+
+    setupNavResponsiveBudget();
+
     // Live Header Auth Synchronization (Phase 4)
     function syncHeaderAuth(){
       var actions = document.querySelector(".header-actions");

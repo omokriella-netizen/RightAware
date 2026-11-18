@@ -350,6 +350,32 @@
   <script src="js/auth.js?v=db6"></script>
   <script src="js/ai-renderer.js"></script>
   <script src="js/ai.js"></script>
+  <script>
+    window.__raAiFatal = null;
+    window.__raAiFetchFailed = false;
+    window.raEarlyTrap = function(e) {
+      window.__raAiFatal = e.error || e.message || "ScriptExecutionError";
+    };
+    window.addEventListener("error", window.raEarlyTrap);
+    window.RA_SUBSYSTEM_STATE = { ai: { status: "LOADING", error: null } };
+  </script>
+  <script src="js/ai.js" onerror="window.__raAiFetchFailed = true;"></script>
+  <script>
+    (function verifyAiSubsystem() {
+      try { window.removeEventListener("error", window.raEarlyTrap); } catch (_) {}
+      var isReady = !!(window.RA_AI && typeof window.RA_AI.ask === "function");
+      if (isReady) {
+        window.RA_SUBSYSTEM_STATE = { ai: { status: "READY", error: null } };
+        try { document.dispatchEvent(new CustomEvent("ra:ai-ready")); } catch (_) {}
+      } else {
+        var reason = window.__raAiFetchFailed ? "NETWORK_FETCH_FAILURE" : (window.__raAiFatal ? "EVALUATION_ERROR" : "CONTRACT_UNFULFILLED");
+        window.RA_SUBSYSTEM_STATE = { ai: { status: "FAILED", error: window.__raAiFatal || reason, type: reason } };
+        try {
+          document.dispatchEvent(new CustomEvent("ra:subsystem-failed", { detail: { module: "ai", error: window.__raAiFatal || reason, fatal: true } }));
+        } catch (_) {}
+      }
+    })();
+  </script>
   <script src="js/chat-state.js"></script>
   <script src="js/tts-player.js"></script>
   <script src="app.js"></script>
@@ -699,7 +725,24 @@
         bubble.appendChild(footer);
       }
 
-      function addMsg(role, text, links, customLabel, isStreamed, customTime) {
+      function renderRetryAction(container, meta) {
+        if (!container || !meta || meta.status !== "failed" || !meta.turnId) return;
+        if (container.querySelector(".ra-retry-turn-btn")) return;
+        var wrap = document.createElement("div");
+        wrap.className = "ra-retry-wrap";
+        wrap.style.marginTop = "0.75rem";
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-outline btn-sm ra-retry-turn-btn";
+        btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:5px;"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg><span>Retry Inquiry</span>';
+        btn.addEventListener("click", function() {
+          handleRetry(meta.turnId);
+        });
+        wrap.appendChild(btn);
+        container.appendChild(wrap);
+      }
+
+      function addMsg(role, text, links, customLabel, isStreamed, customTime, msgMeta) {
         var wrap = document.createElement("div");
         wrap.className = "ra-msg " + (role === "user" ? "user" : "assistant");
 
@@ -740,10 +783,12 @@
           if (isStreamed) {
             streamRevealNodes(contentDiv, parsedBody + linksHtml(links), function () {
               renderTTSFooter(bubble, text, timeSpan);
+              renderRetryAction(contentDiv, msgMeta);
             });
           } else {
             contentDiv.innerHTML = parsedBody + linksHtml(links);
             renderTTSFooter(bubble, text, timeSpan);
+            renderRetryAction(contentDiv, msgMeta);
           }
         }
       }
@@ -882,6 +927,7 @@
 
         messages.forEach(function (m) {
           addMsg(m.role, m.text, m.links, m.sourceLabel || (m.role === "assistant" ? "RightAware AI" : ""), false, m.timestamp);
+          addMsg(m.role, m.text, m.links, m.sourceLabel || (m.role === "assistant" ? "RightAware AI" : ""), false, m.timestamp, m);
         });
         box.scrollTop = box.scrollHeight;
       }
@@ -940,6 +986,63 @@
         if (sendBtn) sendBtn.disabled = false;
       }
 
+      async function handleRetry(turnId) {
+        if (isSubmitting || !turnId || !window.RA_CHAT_STATE) return;
+        var activeId = window.RA_CHAT_STATE.getActiveSessionId();
+        var sess = activeId ? window.RA_CHAT_STATE.getSession(activeId) : null;
+        if (!sess || !Array.isArray(sess.messages)) return;
+
+        var userMsg = null;
+        for (var i = 0; i < sess.messages.length; i++) {
+          if (sess.messages[i].turnId === turnId && sess.messages[i].role === "user") {
+            userMsg = sess.messages[i];
+            break;
+          }
+        }
+        if (!userMsg) return;
+
+        setMutationLock(true);
+        showCalmingCard(userMsg.text);
+
+        try {
+          var historyTurns = sess.messages.filter(function(m) {
+            return m.turnId !== turnId && m.status === "complete";
+          }).slice(-6).map(function(m) {
+            return { role: m.role, text: m.text };
+          });
+
+          var res = await window.RA_AI.ask(userMsg.text, { turnId: turnId, history: historyTurns });
+          removeCalmingCard();
+
+          var aiTime = formatTime();
+          var label = (res && (res.isFallback || res.demo)) ? (res.sourceLabel || "Verified RightAware Guide") : "RightAware AI";
+          var text = (res && res.text) || "Verified guidance retrieved.";
+          var links = (res && res.links) || [];
+
+          window.RA_CHAT_STATE.updateTurnAssistant(turnId, "complete", {
+            text: text,
+            links: links,
+            sourceLabel: label,
+            timestamp: aiTime
+          });
+
+          var updatedSess = window.RA_CHAT_STATE.getSession(activeId);
+          if (updatedSess) mountSessionMessages(updatedSess.messages);
+          renderSidebarSessions();
+          setPills();
+        } catch (err) {
+          removeCalmingCard();
+          window.RA_CHAT_STATE.updateTurnAssistant(turnId, "failed", {
+            text: "Connection failed. Please retry your inquiry.",
+            error: { code: "RETRY_FAILED", message: err.message, retryable: true }
+          });
+          var updatedSess2 = window.RA_CHAT_STATE.getSession(activeId);
+          if (updatedSess2) mountSessionMessages(updatedSess2.messages);
+        } finally {
+          setMutationLock(false);
+        }
+      }
+
       async function handleSend(q) {
         if (isSubmitting) return;
         q = (q || "").trim();
@@ -950,29 +1053,38 @@
           return;
         }
 
+        // Subsystem readiness check (Contract 1)
+        var subState = (window.RA_SUBSYSTEM_STATE && window.RA_SUBSYSTEM_STATE.ai) || { status: window.RA_AI ? "READY" : "LOADING" };
+        if (subState.status === "FAILED") {
+          addMsg("ai", "RightAware AI service is temporarily unavailable. You can search our verified Nigerian rights library directly.", [{ t: "Browse Rights", u: "rights.html" }, { t: "Urgent Help", u: "help.html" }], "RightAware Notice", false);
+          return;
+        }
+
         // Flush any pending progressive reveal animation before starting new turn
         flushActiveReveal();
         if (window.RA_TTS_PLAYER && typeof window.RA_TTS_PLAYER.stop === "function") {
           window.RA_TTS_PLAYER.stop();
         }
 
-        // Auto-create session if starting a fresh inquiry
-        if (window.RA_CHAT_STATE && !window.RA_CHAT_STATE.getActiveSessionId()) {
-          window.RA_CHAT_STATE.createSession(q);
-        }
-
         // Transition from Welcome Hero to Active Message Stream
         if (welcomeHero) welcomeHero.classList.add("hidden");
         box.style.display = "flex";
         if (chatComposerWrap) chatComposerWrap.style.display = "block";
-        if (draftNotice) draftNotice.setAttribute("hidden", "");
+        if (draftNotice) {
+          draftNotice.setAttribute("hidden", "");
+          draftNotice.style.display = "none";
+        }
 
         setMutationLock(true);
         var userTime = formatTime();
-        addMsg("user", q, [], "", false, userTime);
-        if (window.RA_CHAT_STATE) {
+        var turn = null;
+        if (window.RA_CHAT_STATE && typeof window.RA_CHAT_STATE.createTurn === "function") {
+          turn = window.RA_CHAT_STATE.createTurn(q, userTime);
+        } else if (window.RA_CHAT_STATE) {
           window.RA_CHAT_STATE.addMessageToActiveSession("user", q, [], "", userTime);
         }
+
+        addMsg("user", q, [], "", false, userTime);
         renderSidebarSessions();
 
         if (input) input.value = "";
@@ -982,7 +1094,14 @@
         try {
           if (!window.RA_AI) {
             removeCalmingCard();
-            addMsg("ai", "RightAware AI is initializing. Please try again in a few moments.", [{ t: "Browse Rights", u: "rights.html" }], "RightAware Notice", false);
+            if (turn && window.RA_CHAT_STATE) {
+              window.RA_CHAT_STATE.updateTurnAssistant(turn.turnId, "failed", {
+                text: "RightAware AI is initializing. Please try again in a few moments.",
+                links: [{ t: "Browse Rights", u: "rights.html" }],
+                error: { code: "NOT_READY", message: "AI engine initializing", retryable: true }
+              });
+            }
+            addMsg("ai", "RightAware AI is initializing. Please try again in a few moments.", [{ t: "Browse Rights", u: "rights.html" }], "RightAware Notice", false, formatTime(), turn ? { status: "failed", turnId: turn.turnId } : null);
             return;
           }
 
@@ -992,37 +1111,69 @@
               var activeId = window.RA_CHAT_STATE.getActiveSessionId();
               var curSess = activeId ? window.RA_CHAT_STATE.getSession(activeId) : null;
               if (curSess && Array.isArray(curSess.messages)) {
-                // Exclude the current user message which was just appended
-                historyTurns = curSess.messages.slice(0, -1).slice(-6).map(function (m) {
+                // Exclude the current user message and any pending assistant message
+                historyTurns = curSess.messages.filter(function (m) {
+                  return m.status !== "pending" && (turn ? m.turnId !== turn.turnId : true);
+                }).slice(-6).map(function (m) {
                   return { role: m.role, text: m.text };
                 });
               }
             }
           } catch (_) { }
 
-          var res = await window.RA_AI.ask(q, { history: historyTurns });
+          var res = await window.RA_AI.ask(q, {
+            turnId: turn ? turn.turnId : undefined,
+            history: historyTurns
+          });
           removeCalmingCard();
 
           if (res && res.limitReached) {
             if (window.RA_CHAT_STATE && typeof res.attempts === "number") {
               window.RA_CHAT_STATE.setGuestPromptCount(res.attempts);
             }
+            if (turn && window.RA_CHAT_STATE) {
+              window.RA_CHAT_STATE.updateTurnAssistant(turn.turnId, "failed", {
+                text: res.text || "Free preview limit reached (3/3).",
+                links: res.links || [],
+                error: { code: "LIMIT_REACHED", retryable: false }
+              });
+            }
             showLimitCard();
             return;
           }
 
           if (res && res.captchaNeeded) {
+            if (turn && window.RA_CHAT_STATE) {
+              window.RA_CHAT_STATE.updateTurnAssistant(turn.turnId, "complete", {
+                text: res.text || "Security verification required.",
+                links: res.links || []
+              });
+            }
             addMsg("ai", res.text || "Security verification required.", res.links || [], "Verification Notice", false);
             return;
           }
 
           if (res && res.needsAuth) {
+            if (turn && window.RA_CHAT_STATE) {
+              window.RA_CHAT_STATE.updateTurnAssistant(turn.turnId, "failed", {
+                text: res.text,
+                links: res.links || [],
+                error: { code: "AUTH_REQUIRED", retryable: false }
+              });
+            }
             addMsg("ai", res.text, res.links, "Account Required", false);
             return;
           }
 
           if (res && res.serviceUnavailable && !res.isFallback) {
-            addMsg("ai", res.text, res.links, "RightAware Notice", false);
+            if (turn && window.RA_CHAT_STATE) {
+              window.RA_CHAT_STATE.updateTurnAssistant(turn.turnId, "failed", {
+                text: res.text,
+                links: res.links || [],
+                error: { code: "SERVICE_UNAVAILABLE", retryable: true }
+              });
+            }
+            addMsg("ai", res.text, res.links, "RightAware Notice", false, formatTime(), turn ? { status: "failed", turnId: turn.turnId } : null);
             return;
           }
 
@@ -1031,21 +1182,22 @@
           }
 
           var aiTime = formatTime();
-          if (res && res.text) {
-            var label = (res.isFallback || res.demo) ? (res.sourceLabel || "Verified RightAware Guide") : "RightAware AI";
-            if (window.RA_CHAT_STATE) {
-              window.RA_CHAT_STATE.addMessageToActiveSession("assistant", res.text, res.links || [], label, aiTime);
-            }
-            addMsg("ai", res.text, res.links, label, true, aiTime);
-          } else {
-            var fallbackText = "I couldn't match that to a legal guide right now. Please explore our library or urgent help console.";
-            var fallbackLinks = [{ t: "Browse Rights", u: "rights.html" }, { t: "Urgent Help", u: "help.html" }];
-            if (window.RA_CHAT_STATE) {
-              window.RA_CHAT_STATE.addMessageToActiveSession("assistant", fallbackText, fallbackLinks, "Verified RightAware Guide", aiTime);
-            }
-            addMsg("ai", fallbackText, fallbackLinks, "Verified RightAware Guide", false, aiTime);
+          var label = (res && (res.isFallback || res.demo)) ? (res.sourceLabel || "Verified RightAware Guide") : "RightAware AI";
+          var answerText = (res && res.text) || "I couldn't match that to a legal guide right now. Please explore our library or urgent help console.";
+          var answerLinks = (res && res.links) || [{ t: "Browse Rights", u: "rights.html" }, { t: "Urgent Help", u: "help.html" }];
+
+          if (turn && window.RA_CHAT_STATE && typeof window.RA_CHAT_STATE.updateTurnAssistant === "function") {
+            window.RA_CHAT_STATE.updateTurnAssistant(turn.turnId, "complete", {
+              text: answerText,
+              links: answerLinks,
+              sourceLabel: label,
+              timestamp: aiTime
+            });
+          } else if (window.RA_CHAT_STATE) {
+            window.RA_CHAT_STATE.addMessageToActiveSession("assistant", answerText, answerLinks, label, aiTime);
           }
 
+          addMsg("ai", answerText, answerLinks, label, !!(res && res.text), aiTime);
           renderSidebarSessions();
           setPills();
 
@@ -1054,7 +1206,15 @@
           }
         } catch (err) {
           removeCalmingCard();
-          addMsg("ai", "A temporary issue occurred while loading this answer. Please try again or visit our help center.", [{ t: "Get Help", u: "help.html" }], "RightAware Notice", false);
+          var errText = "A temporary issue occurred while loading this answer. Please retry or visit our help center.";
+          if (turn && window.RA_CHAT_STATE && typeof window.RA_CHAT_STATE.updateTurnAssistant === "function") {
+            window.RA_CHAT_STATE.updateTurnAssistant(turn.turnId, "failed", {
+              text: errText,
+              links: [{ t: "Get Help", u: "help.html" }],
+              error: { code: "FETCH_ERROR", message: err && err.message ? err.message : "Unknown error", retryable: true }
+            });
+          }
+          addMsg("ai", errText, [{ t: "Get Help", u: "help.html" }], "RightAware Notice", false, formatTime(), turn ? { status: "failed", turnId: turn.turnId } : null);
         } finally {
           var reached = !isUserAuthed() && window.RA_CHAT_STATE && window.RA_CHAT_STATE.hasReachedLimit();
           setMutationLock(false);
@@ -1112,6 +1272,10 @@
           if (input) input.value = queryParam;
           if (heroInput) heroInput.focus();
           if (draftNotice) draftNotice.removeAttribute("hidden");
+          if (draftNotice) {
+            draftNotice.removeAttribute("hidden");
+            draftNotice.style.display = "flex";
+          }
         }
         // As soon as deep-link params are processed, strip them from the URL bar to prevent refresh traps
         if (sessParam || queryParam) {
@@ -1122,6 +1286,7 @@
       if (dismissDraftBtn && draftNotice) {
         dismissDraftBtn.addEventListener("click", function () {
           draftNotice.setAttribute("hidden", "");
+          draftNotice.style.display = "none";
         });
       }
 
@@ -1143,6 +1308,9 @@
       function hydrateActiveSession() {
         try {
           if (window.RA_CHAT_STATE) {
+            if (typeof window.RA_CHAT_STATE.recoverOrphanTurns === "function") {
+              window.RA_CHAT_STATE.recoverOrphanTurns();
+            }
             var activeId = window.RA_CHAT_STATE.getActiveSessionId();
             if (!activeId) return false;
             var activeSession = window.RA_CHAT_STATE.getSession(activeId);
