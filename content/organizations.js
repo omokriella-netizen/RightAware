@@ -747,6 +747,53 @@ window.RA_ORGANIZATIONS = [
     contactNote:"No public phone number in the directory — use the official contact page." }
 ];
 
+/* Cross-list verified strategic partners flagged with crossListInDirectory=true
+   (e.g. DRAVSI) from content/partners.js as the single source of truth.
+   Dual-environment safety:
+   - Node.js (api/ai/chat.js): explicitly require("./partners.js") and throw if missing.
+   - Browser: require content/partners.js to load first; log loud error if missing,
+     but degrade gracefully so the remaining 36 agencies stay usable on 2G/3G. */
+(function (root) {
+  "use strict";
+  var toOrg = null;
+  if (typeof module !== "undefined" && typeof require === "function") {
+    var partnersMod = require("./partners.js");
+    toOrg = partnersMod && partnersMod.RA_PARTNER_TO_ORG_RECORD;
+    if (typeof toOrg !== "function") {
+      throw new Error("[RA] content/partners.js missing RA_PARTNER_TO_ORG_RECORD in Node runtime.");
+    }
+  } else {
+    toOrg = root && root.RA_PARTNER_TO_ORG_RECORD;
+    if (typeof toOrg !== "function") {
+      if (typeof console !== "undefined" && console.error) {
+        console.error("[RA] Dependency missing: content/partners.js must be loaded before content/organizations.js. Partner directory projection skipped.");
+      }
+      if (root) root.RA_ORG_PARTNER_LINK_ERROR = true;
+      return;
+    }
+  }
+  var list = (root && root.RA_ORGANIZATIONS) || (typeof window !== "undefined" ? window.RA_ORGANIZATIONS : null);
+  var partners = (root && root.RA_PARTNERS) || [];
+  if (!Array.isArray(list) || !Array.isArray(partners)) return;
+  for (var pIdx = 0; pIdx < partners.length; pIdx++) {
+    var p = partners[pIdx];
+    if (!p || !p.crossListInDirectory) continue;
+    var projected = toOrg(p.id);
+    if (!projected) continue;
+    var exists = list.some(function (o) { return o && o.id === projected.id; });
+    if (exists) continue;
+    var intlIdx = -1;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].coverage === "International") {
+        intlIdx = i;
+        break;
+      }
+    }
+    if (intlIdx >= 0) list.splice(intlIdx, 0, projected);
+    else list.push(projected);
+  }
+})(typeof window !== "undefined" ? window : (typeof global !== "undefined" && global.window ? global.window : null));
+
 /* PART III — official directory hubs (10). External resources that expand the
    list (state offices, branches, country contacts). NOT organizations — they
    must never be inserted into the organizations table. */

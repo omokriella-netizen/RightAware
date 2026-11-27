@@ -369,8 +369,8 @@
 </footer>
 
 <script src="js/config.js"></script>
-<script src="js/auth.js?v=db6"></script>
-<script src="js/db.js?v=db6"></script>
+<script src="js/auth.js?v=db7"></script>
+<script src="js/db.js?v=db7"></script>
 <script src="app.js"></script>
 <script>
 (function(){
@@ -555,9 +555,12 @@
     show("done", "3. Done");
   }
 
-  /* Submit chain: (1) create auth account when backend is up, (2) direct application
-     insert when the applications policies exist, (3) contact-message queue fallback,
-     (4) local device record. Never places passwords in application payloads. */
+  /* Single-owner submit chain:
+     - New account signup -> RA_AUTH.signupLive with opts.meta; Postgres trigger
+       tr_user_signup_intake creates the pending record atomically on auth.users INSERT.
+     - Already signed-in applicant -> direct authenticated INSERT (or
+       ra_resubmit_professional RPC when re-applying after rejection/unverified).
+     - Demo mode (no backend) -> local device receipt only. */
   function withClientP(){ // Promise<client|null> — waits for the connector, with timeout
     return new Promise(function(res){
       if(window.RA_SUPA && RA_SUPA.ready && RA_SUPA.client){ res(RA_SUPA.client); return; }
@@ -570,9 +573,31 @@
   }
 
   async function submitApplication(opts){
-    // opts: { path, table, row, extraTable?, extraRows?, account:{name,email,pass}, queue:{topic,message}, captchaToken? }
+    // opts: { path, table, row, meta?, extraTable?, extraRows?, account:{name,email,pass} }
     if(submitBusy) return;   // already submitting: no second attempt, no duplicate record
     submitBusy = true;
+
+    var outId = opts.path === "professional" ? "pOut" : "oOut";
+    var outEl = document.getElementById(outId);
+    var activeForm = document.getElementById(opts.path === "professional" ? "formPro" : "formOrg");
+    var submitBtn = activeForm ? activeForm.querySelector('button[type="submit"]') : null;
+    var origBtnText = submitBtn ? submitBtn.textContent : "";
+    if(submitBtn){
+      submitBtn.disabled = true;
+      submitBtn.setAttribute("aria-busy", "true");
+      submitBtn.textContent = "Submitting…";
+    }
+    if(outEl) outEl.textContent = "Submitting your application…";
+
+    function unlock(){
+      submitBusy = false;
+      if(submitBtn){
+        submitBtn.disabled = false;
+        submitBtn.removeAttribute("aria-busy");
+        submitBtn.textContent = origBtnText;
+      }
+    }
+
     var ref = refNo(opts.path === "professional" ? "PRO" : "ORG");
     var localRec = { ref:ref, path:opts.path, name:opts.account.name, email:opts.account.email,
                      at:new Date().toISOString(), status:"awaiting-review", mode:"local" };
@@ -582,100 +607,175 @@
     if(!(window.RA_SUPA && RA_SUPA.ready)){
       var du = RA_AUTH.signup(opts.account.name, opts.account.email);
       RA_DB.saveProfile({ name:du.name, email:du.email, phone:"", state:opts.row.location||"", language:"English" });
+      unlock();
       finish({ title:"Saved on this device (demo mode)", ref:ref,
         detail:"The backend is <strong>not connected</strong>, so this application was <strong>not submitted to RightAware</strong>; it only exists in this browser. When the site is connected, re-submit so an administrator can review it." });
       return;
     }
 
-    // Remember the application on this device: while the confirmation email is
-    // unopened there is no session, so the direct insert below would be refused
-    // by row-level security. It attaches automatically after confirm + sign-in.
-    RA_AUTH.savePendingApplication({ table:opts.table, row:opts.row, extraTable:opts.extraTable || null,
-      extraRows:opts.extraRows || [], ref:ref, email:opts.account.email });
-
-    // 1. account (the password never enters the application payload)
-    //    An applicant who is ALREADY signed in IS the account: no signup call
-    //    is made (it could only answer "already registered" and must never
-    //    disturb the live session the row is about to be linked to).
-    var acctRes;
-    var signedInAs = await liveApplicantId(opts.account.email, true);
-    if(signedInAs){
-      acctRes = { ok:true, note:"Signed in as " + opts.account.email + " (this application is attached to that account)." };
-    } else {
-      acctRes = await RA_AUTH.signupLive(opts.account.name, opts.account.email, opts.account.pass,
-                                         { data: opts.meta || {} });
-    }
-    var acctNote;
-    if(acctRes.ok && acctRes.needsConfirm){
-      acctNote = acctRes.note + " After confirming, sign in; this application attaches to your account automatically.";
-    } else if(acctRes.ok){
-      acctNote = acctRes.note || "Account created.";
-    } else if(acctRes.alreadyRegistered){
-      acctNote = acctRes.error + " Sign in (or confirm your email first) and this application will attach to your account automatically.";
-    } else {
-      acctNote = "Account step: " + (acctRes.error || "failed") + ". Your application will still be recorded for review.";
-    }
-
-    // attach the account to the row where the schema supports it — from the
-    // LIVE Supabase session, and only when it is a signed-in session for THIS
-    // applicant's e-mail (never a stale device login or another account).
-    if(opts.table === "professionals"){
-      var liveUid = await liveApplicantId(opts.account.email);
-      if(liveUid) opts.row.user_id = liveUid;
-    }
-
     var client = await withClientP();
     if(!client){
-      finish({ title:"Application saved on this device", ref:ref,
-        detail: acctNote + "<br/><br/>Could not reach RightAware's backend. This copy exists only in this browser; please retry, or use the <a class='link' href='contact.html'>contact form</a>." });
+      dropLocalReceipt(ref);
+      unlock();
+      if(outEl) outEl.textContent = "Could not reach RightAware's backend. Check your connection and try again.";
       return;
     }
 
-    // 2a. this account already has a pending/approved professional record?
-    //     Never create a second row: the record that exists stays the
-    //     application of record, and this attempt's receipt is retired so the
-    //     applicant's original reference remains the one shown.
-    if(opts.table === "professionals" && opts.row.user_id){
-      var own = await client.from(opts.table).select("id, verification_status")
-        .eq("user_id", opts.row.user_id)
-        .in("verification_status", ["pending","verified"]).limit(1);
-      if(own && !own.error && own.data && own.data.length){
-        try{ RA_AUTH.dropPendingApplication({ table:opts.table, email:opts.account.email }); }catch(_){}
-        dropLocalReceipt(ref);
-        var prev = findReceipt(opts.path, opts.account.email);
-        var st = own.data[0].verification_status;
-        finish({ title:"Application already submitted",
-          ref: (st === "pending" && prev) ? prev.ref : null,
-          detail: acctNote + "<br/><br/>" + (st === "verified"
-            ? "This account already has an <strong>approved</strong> professional record; no second application was created."
-            : "Your professional application for this account is <strong>already in the review queue</strong>; no duplicate was created.")
-          + " Status: <strong>" + esc(st) + "</strong>, read live from RightAware." });
+    // 1. Check whether the applicant is ALREADY signed in as this email
+    var signedInAs = await liveApplicantId(opts.account.email, true);
+    if(signedInAs){
+      if(opts.table === "professionals"){
+        var own = await client.from("professionals")
+          .select("id, verification_status")
+          .eq("user_id", signedInAs)
+          .order("created_at", { ascending:false })
+          .limit(1);
+        if(own && own.error){
+          dropLocalReceipt(ref);
+          unlock();
+          if(outEl) outEl.textContent = "Could not check your existing application (" + (own.error.message || "database error") + "). Please try again.";
+          return;
+        }
+        if(own && own.data && own.data.length){
+          var existing = own.data[0];
+          var st = existing.verification_status;
+          if(st === "pending" || st === "verified"){
+            dropLocalReceipt(ref);
+            var prev = findReceipt(opts.path, opts.account.email);
+            unlock();
+            finish({ title:"Application already submitted",
+              ref: (st === "pending" && prev) ? prev.ref : null,
+              detail:"Signed in as <strong>" + esc(opts.account.email) + "</strong>.<br/><br/>" + (st === "verified"
+                ? "This account already has an <strong>approved</strong> professional record; no second application was created."
+                : "Your professional application for this account is <strong>already in the review queue</strong>; no duplicate was created.")
+              + " Status: <strong>" + esc(st) + "</strong>, read live from RightAware." });
+            return;
+          }
+          // Rejected / unverified applicant re-applying: locked-down RPC snapshots
+          // prior state to audit_logs and transitions rejected|unverified -> pending.
+          var rs = await client.rpc("ra_resubmit_professional", {
+            p_name: opts.row.name,
+            p_qualification: opts.row.qualification,
+            p_experience_yrs: opts.row.experience_yrs,
+            p_location: opts.row.location,
+            p_languages: opts.row.languages || [],
+            p_bio: opts.row.bio,
+            p_consultation_options: opts.row.consultation_options || [],
+            p_fee_note: opts.row.fee_note,
+            p_availability: opts.row.availability,
+            p_photo_path: opts.row.photo_path || null,
+            p_specs: (opts.meta && opts.meta.specializations) || opts.row.consultation_options || []
+          });
+          if(rs.error){
+            dropLocalReceipt(ref);
+            unlock();
+            if(outEl) outEl.textContent = "Could not resubmit your application: " + (rs.error.message || "permission error");
+            return;
+          }
+          unlock();
+          finish({ title:"Application resubmitted for review", ref:ref,
+            detail:"Signed in as <strong>" + esc(opts.account.email) + "</strong>.<br/><br/>Your updated professional application is back in RightAware's review queue (status: <strong>PENDING</strong>). Your previous decision history has been preserved for the reviewer, and <strong>your profile remains private until approved</strong>." });
+          return;
+        }
+
+        // Signed-in citizen with no prior professional row: authenticated INSERT
+        opts.row.user_id = signedInAs;
+        var ins = await client.from("professionals").insert(opts.row);
+        if(ins.error){
+          if(ins.error.code === "23505"){
+            var recheck = await client.from("professionals")
+              .select("id, verification_status")
+              .eq("user_id", signedInAs)
+              .limit(1);
+            var row2 = recheck && !recheck.error && recheck.data && recheck.data[0];
+            if(row2 && (row2.verification_status === "rejected" || row2.verification_status === "unverified")){
+              var rs2 = await client.rpc("ra_resubmit_professional", {
+                p_name: opts.row.name,
+                p_qualification: opts.row.qualification,
+                p_experience_yrs: opts.row.experience_yrs,
+                p_location: opts.row.location,
+                p_languages: opts.row.languages || [],
+                p_bio: opts.row.bio,
+                p_consultation_options: opts.row.consultation_options || [],
+                p_fee_note: opts.row.fee_note,
+                p_availability: opts.row.availability,
+                p_photo_path: opts.row.photo_path || null,
+                p_specs: (opts.meta && opts.meta.specializations) || opts.row.consultation_options || []
+              });
+              if(!rs2.error){
+                unlock();
+                finish({ title:"Application resubmitted for review", ref:ref,
+                  detail:"Signed in as <strong>" + esc(opts.account.email) + "</strong>.<br/><br/>Your updated professional application is back in RightAware's review queue (status: <strong>PENDING</strong>)." });
+                return;
+              }
+            }
+            dropLocalReceipt(ref);
+            unlock();
+            if(outEl) outEl.textContent = "An application already exists for this account. Open My Account to view its current status.";
+            return;
+          }
+          dropLocalReceipt(ref);
+          unlock();
+          if(outEl) outEl.textContent = "Could not submit your application: " + (ins.error.message || "permission error");
+          return;
+        }
+        var specRows = (opts.extraRows && opts.extraRows.length) ? opts.extraRows
+          : (Array.isArray(opts.row.consultation_options) ? opts.row.consultation_options.map(function(s){
+              return { professional_id: opts.row.id, specialization: s };
+            }) : []);
+        if(opts.extraTable && specRows.length){
+          try{
+            await client.from(opts.extraTable).upsert(specRows, { onConflict:"professional_id,specialization", ignoreDuplicates:true });
+          }catch(_){}
+        }
+        unlock();
+        finish({ title:"Application submitted for review", ref:ref,
+          detail:"Signed in as <strong>" + esc(opts.account.email) + "</strong>.<br/><br/>Your application was stored in RightAware's application list. An administrator reviews it personally: <strong>your profile will not appear anywhere until it is approved</strong>." });
         return;
       }
-    }
 
-    // 2. direct application row (works once supabase/applications-access.sql is applied)
-    var ins = await client.from(opts.table).insert(opts.row);
-    if(!ins.error){
-      try{ RA_AUTH.dropPendingApplication({ table:opts.table, email:opts.account.email }); }catch(_){}
-      if(opts.extraTable){
-        var ex = (opts.extraRows || []).filter(function(r){ return r.professional_id; });
-        if(ex.length){ try{ await client.from(opts.extraTable).insert(ex); }catch(_){} }
+      // Organisation authenticated INSERT (user_id attached when schema supports it)
+      var orgRow = Object.assign({ user_id: signedInAs }, opts.row);
+      var insOrg = await client.from("organizations").insert(orgRow);
+      if(insOrg.error && (/user_id/i.test(insOrg.error.message || "") || insOrg.error.code === "42703")){
+        insOrg = await client.from("organizations").insert(opts.row);
       }
+      if(insOrg.error){
+        dropLocalReceipt(ref);
+        unlock();
+        if(outEl) outEl.textContent = "Could not submit your organisation application: " + (insOrg.error.message || "permission error");
+        return;
+      }
+      unlock();
       finish({ title:"Application submitted for review", ref:ref,
-        detail: acctNote + "<br/><br/>Your application was stored in RightAware's application list. An administrator reviews it personally: <strong>your profile will not appear anywhere until it is approved</strong>." });
+        detail:"Signed in as <strong>" + esc(opts.account.email) + "</strong>.<br/><br/>Your organisation application was stored in RightAware's review list. An administrator reviews it personally: <strong>your listing stays private until approved</strong>." });
       return;
     }
 
-    // 3. queue fallback: contact_messages (anon insert is allowed by the schema)
-    var q = await client.from("contact_messages").insert({ name:opts.account.name, email:opts.account.email, topic:opts.queue.topic, message:opts.queue.message, status:"new" });
-    if(!q.error){
-      finish({ title:"Application received", ref:ref,
-        detail: acctNote + "<br/><br/>Your application was recorded in RightAware's review queue for an administrator. <strong>Nothing is public until approval.</strong> Your <strong>application record</strong> is created in the application list automatically the first time you confirm your email and sign in; until then an administrator can create it directly from this message copy." });
+    // 2. New account signup: GoTrue INSERT triggers tr_user_signup_intake atomically
+    var acctRes = await RA_AUTH.signupLive(opts.account.name, opts.account.email, opts.account.pass,
+                                           { data: opts.meta || {} });
+    if(!acctRes.ok){
+      dropLocalReceipt(ref);
+      unlock();
+      if(acctRes.alreadyRegistered){
+        if(outEl){
+          outEl.innerHTML = "An account with <strong>" + esc(opts.account.email) + "</strong> already exists. Please "
+            + "<a class=\"link\" href=\"login.html?next=" + encodeURIComponent("signup.html?path=" + opts.path) + "\">log in first</a> "
+            + "and then submit or update your application from that account.";
+        }
+        return;
+      }
+      if(outEl) outEl.textContent = "Application signup failed: " + (acctRes.error || "please review your details and try again.");
       return;
     }
-    finish({ title:"Application saved on this device", ref:ref,
-      detail: acctNote + "<br/><br/>Delivery to RightAware failed (" + (q.error.message || "permissions") + "). This copy exists only in this browser; please retry, or use the <a class='link' href='contact.html'>contact form</a>." });
+
+    var acctNote = acctRes.needsConfirm
+      ? (esc(acctRes.note) + " After confirming your email, sign in to track your application status.")
+      : esc(acctRes.note || "Account created.");
+    unlock();
+    finish({ title:"Application submitted for review", ref:ref,
+      detail: acctNote + "<br/><br/>Your application record is now in RightAware's administrator review queue (status: <strong>PENDING</strong>). <strong>Your profile stays private until an administrator approves it.</strong>" });
   }
 
   /* ---------- pathway: individual (general user) ---------- */
@@ -760,6 +860,7 @@
         specializations: specs,
         fee_note: val("pFee") || null,
         availability: val("pAvail"),
+        photo_path: photo ? photo.name : null,
         phone: ph
       };
 
@@ -767,10 +868,9 @@
         path:"professional", table:"professionals", row:row,
         meta: metaPro,
         extraTable:"professional_specializations",
-        extraRows: row.user_id ? specs.map(function(s){ return { professional_id:pid, specialization:s }; }) : [],
-        account:{ name:n, email:em, pass:pw },
-        queue:{ topic:"Application: Legal professional", message:queueMsg }
-    });
+        extraRows: specs.map(function(s){ return { professional_id:pid, specialization:s }; }),
+        account:{ name:n, email:em, pass:pw }
+      });
   });
 
   /* ---------- pathway: organisation ---------- */
@@ -823,9 +923,8 @@
       submitApplication({
         path:"organisation", table:"organizations", row:row,
         meta: metaOrg,
-        account:{ name:person, email:em, pass:pw },
-        queue:{ topic:"Application: Organisation", message:queueMsg }
-    });
+        account:{ name:person, email:em, pass:pw }
+      });
   });
 })();
 </script>

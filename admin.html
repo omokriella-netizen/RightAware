@@ -175,12 +175,13 @@
   <div class="footer-bottom container"><small>© <span data-year>2026</span> RightAware <span class="ra-flag-wrapper"><svg class="ra-flag-ng" width="16" height="11" viewBox="0 0 24 16" aria-label="Nigeria" role="img"><rect width="8" height="16" fill="#008753"/><rect x="8" width="8" height="16" fill="#FFFFFF"/><rect x="16" width="8" height="16" fill="#008753"/></svg></span> • Open-access civic awareness for all Nigerians</small></div>
 </footer>
 <script src="js/config.js"></script>
-<script src="js/auth.js?v=db6"></script>
-<script src="js/db.js?v=db6"></script>
+<script src="js/auth.js?v=db7"></script>
+<script src="js/db.js?v=db7"></script>
 <script src="js/reviews.js"></script>
 <script src="content/rights.js"></script>
 <script src="content/laws.js"></script>
 <script src="content/videos.js"></script>
+<script src="content/partners.js"></script>
 <script src="content/organizations.js"></script>
 <script src="content/professionals.js"></script>
 <script src="data.js"></script>
@@ -272,9 +273,9 @@
       + '<div id="panelApps" role="tabpanel" aria-labelledby="tabApps">'
         + '<div class="section-head"><span class="eyebrow">Registration applications</span><h2>Awaiting your decision</h2>'
         + '<p>Workflow: submitted → pending → verified (publish) or rejected (private). Nothing is public while pending; rejected rows stay private too.</p>'
-        + '<p class="app-meta" id="raBuild">build: admin-20261001-3 · every card, status and control below renders live from the database.</p></div>'
+        + '<p class="app-meta" id="raBuild">build: admin-20261121-4 · every card, status and control below renders live from the database.</p></div>'
         + '<div id="appsBox"><p class="empty">Loading applications…</p></div>'
-        + '<div class="notice" style="margin-top:.6rem">Approval writes to the database with your admin session; the server re-checks your role. <strong>Mark reviewed</strong> on a message marks only that message read; Approve / Reject act on the application records. A message copy is never the application record: each copy states whether its record exists, and when the record is missing (the applicant has not signed in yet) the copy offers <strong>Create application record</strong> from the applicant\'s own submitted data. If a professional list is unexpectedly empty, apply <code>supabase/applications-access.sql</code> once (additive policies only; it does not re-run the schema).</div>'
+        + '<div class="notice" style="margin-top:.6rem">Approval writes to the database with your admin session; the server re-checks your role. <strong>Mark reviewed</strong> on a message marks only that message read; Approve / Reject act on the application records. A message copy is never the application record: new signups create application records atomically in the database, while legacy copies without a record offer <strong>Create application record</strong> from the applicant\'s submitted data. If a professional list is unexpectedly empty, apply <code>supabase/applications-access.sql</code> and <code>supabase/auth-triggers-and-normalization.sql</code> once, then reload.</div>'
       + '</div>'
       + '<div id="panelContent" role="tabpanel" aria-labelledby="tabContent" hidden>'
         + '<div class="section-head"><span class="eyebrow">Content</span><h2>Catalogues</h2></div>'
@@ -307,7 +308,7 @@
      e-mails matched from the application MESSAGE COPIES (the professionals
      table stores no e-mail column and profiles are not admin-readable via
      RLS) and specialisations read from professional_specializations. */
-  var appCtx = { emailFor: function(){ return ""; }, specByPro: {}, copyInfo: {} };
+  var appCtx = { emailFor: function(){ return ""; }, specByPro: {}, auditByPro: {}, copyInfo: {} };
   /* Status pill shows the value the DATABASE actually holds — never a
      hardcoded label — so an unexpected/NULL status is flagged, not hidden. */
   function statusPill(st){
@@ -335,6 +336,17 @@
     var areas = arr(p.consultation_options);
     var langs = arr(p.languages);
     var sp = (appCtx.specByPro[p.id] || []).join(", ");
+    var audits = (appCtx.auditByPro && appCtx.auditByPro[p.id]) || [];
+    var auditHtml = audits.map(function(a){
+      var m = a.meta || {};
+      var prevSt = m.previous_status ? String(m.previous_status).toUpperCase() : "PREVIOUS";
+      var when = String(a.created_at || "").slice(0, 19).replace("T", " ");
+      var prevDec = m.previous_updated_at ? String(m.previous_updated_at).slice(0, 10) : "";
+      var details = [prevSt + (prevDec ? " (last updated " + prevDec + ")" : "")];
+      if(m.previous_qualification) details.push("prior title: " + m.previous_qualification);
+      if(m.previous_location) details.push("prior location: " + m.previous_location);
+      return "Resubmitted " + when + " — prior state: " + details.join("; ");
+    }).join("\n");
     return '<div class="app-item"><details open><summary>' + esc(p.name) + ' · ' + esc(p.qualification || "professional") + '</summary>'
       + '<div class="app-meta">' + statusPill(p.verification_status) + ' ' + esc(p.location || "")
       + (p.experience_yrs ? " · " + esc(p.experience_yrs) + " yrs" : "")
@@ -351,6 +363,7 @@
       + (p.bio ? '<dt>Bio</dt><dd>' + esc(p.bio) + '</dd>' : '')
       + (p.photo_path ? '<dt>Photo file</dt><dd>' + esc(p.photo_path) + ' (filename recorded; original to be checked)</dd>' : '')
       + (p.verification_source ? '<dt>Record source</dt><dd>' + esc(p.verification_source) + '</dd>' : '')
+      + (auditHtml ? '<dt>Previous review history</dt><dd>' + esc(auditHtml) + '</dd>' : '')
       + (p.user_id ? '' : '<dt>Account link</dt><dd>not attached to a signed-in applicant; approval still publishes this listing, but no account role can be granted for it until an applicant account is linked.</dd>')
       + '</dl>'
       + '<div class="app-actions"><button class="btn btn-primary btn-sm" data-act="approve-pro" data-id="' + esc(p.id) + '">Approve (publish listing)</button>'
@@ -470,16 +483,12 @@
     if(!r.data || !r.data.length) throw { message:"0 rows changed — row-level security blocked the update (apply supabase/applications-access.sql once, then reload)" };
   }
 
-  /* ---- Application-record REPAIR from a message copy ----------------------
-     Why this exists: signup can create the real professionals/organizations
-     row only while a signed-in session exists. With email confirmation still
-     pending, the direct insert is refused by RLS (by design), the flow stores
-     the application as a contact-message copy, and the real record is attached
-     later by js/auth.js flushPendingApplication when the applicant first
-     signs in. If that has not happened, the record does not exist yet — and
-     this dashboard must never pretend the copy IS the record. The
-     administrator can materialise it here from the applicant's own submitted
-     copy:
+  /* ---- Application-record REPAIR from a legacy message copy ---------------
+     Why this exists: new signups create professionals/organizations rows
+     atomically via the auth.users intake trigger (tr_user_signup_intake), and
+     signed-in users insert directly. For legacy message copies recorded before
+     the trigger was deployed where no application record exists yet, the
+     administrator can materialise it here from the applicant's submitted copy:
        · inserted through the EXISTING admin policies (edit_profs / edit_orgs)
          — no RLS change, no public write, no service-role key;
        · always stored as PENDING — never auto-approved; decisions still run
@@ -487,7 +496,8 @@
        · never a duplicate: the applicant name is matched against every row
          this admin session can see before anything is inserted;
        · no account link is invented (this session cannot read auth.users or
-         profiles) — the card states that honestly on the created record. */
+         profiles) — run supabase/backfill-stranded-applications.sql to link
+         historical accounts by email. */
   function splitList(s){ return String(s || "").split(";").map(function(x){ return x.trim(); }).filter(Boolean); }
   function blankish(v){
     v = String(v == null ? "" : v).trim();
@@ -598,32 +608,36 @@
       if(!emailByName[key + "|any"]) emailByName[key + "|any"] = em[2];
     });
 
-    /* ---- professional records: read EVERY row this admin session can see
-       (NO status filter — partition below) and split client-side, so no
-       stored value, including NULL or an unexpected one, can hide an
-       application from this dashboard. Decisions still run through the
-       admin-only RPCs (ra_approve_professional / ra_revoke_professional). */
-    var pros = [];
+    /* ---- professional records: query pending/unverified/null separately from
+       decided (verified/rejected) so verified/demo volume never pushes pending
+       applications past a shared row limit. ---- */
+    var proPending = [], proDecided = [];
     try{
-      var p = await RA_SUPA.client.from("professionals").select("*")
+      var pPendingReq = RA_SUPA.client.from("professionals").select("*")
+        .or("verification_status.is.null,and(verification_status.neq.verified,verification_status.neq.rejected)")
+        .order("created_at", { ascending:false }).limit(200);
+      var pDecidedReq = RA_SUPA.client.from("professionals").select("*")
+        .in("verification_status", ["verified", "rejected"])
         .order("created_at", { ascending:false }).limit(50);
-      if(p.error) throw p.error;
-      pros = p.data || [];
+      var pRes = await Promise.all([pPendingReq, pDecidedReq]);
+      if(pRes[0].error) throw pRes[0].error;
+      if(pRes[1].error) throw pRes[1].error;
+      proPending = pRes[0].data || [];
+      proDecided = pRes[1].data || [];
     }catch(err){
       notes.push("Professional applications could not be read: " + esc(err && err.message ? err.message : err));
     }
+    var pros = proPending.concat(proDecided);
     stash(pros);
-    var proPending = [], proDecided = [];
-    pros.forEach(function(x){
-      (x.verification_status === "verified" || x.verification_status === "rejected" ? proDecided : proPending).push(x);
-    });
 
-    /* specialisations (public-read table) for the pending cards */
+    /* specialisations (public-read table) & prior resubmission audit history for pending cards */
     var specByPro = {};
+    var auditByPro = {};
     if(proPending.length){
+      var pendingIds = proPending.map(function(x){ return x.id; });
       try{
         var s = await RA_SUPA.client.from("professional_specializations").select("professional_id,specialization")
-          .in("professional_id", proPending.map(function(x){ return x.id; }));
+          .in("professional_id", pendingIds);
         if(!s.error && s.data){
           s.data.forEach(function(r){
             if(!r.professional_id) return;
@@ -631,29 +645,48 @@
           });
         }
       }catch(_){}
+      try{
+        var au = await RA_SUPA.client.from("audit_logs")
+          .select("entity_id,action,meta,created_at")
+          .eq("entity", "professionals")
+          .eq("action", "resubmit_application")
+          .in("entity_id", pendingIds)
+          .order("created_at", { ascending:false });
+        if(!au.error && au.data){
+          au.data.forEach(function(row){
+            if(!row.entity_id) return;
+            (auditByPro[row.entity_id] = auditByPro[row.entity_id] || []).push(row);
+          });
+        }
+      }catch(_){}
     }
     appCtx = {
       specByPro: specByPro,
+      auditByPro: auditByPro,
       emailFor: function(kind, name){
         var key = String(name || "").trim().toLowerCase();
         return emailByName[key + "|" + kind] || emailByName[key + "|any"] || "";
       }
     };
 
-    /* ---- organisations: same unfiltered read + client-side split ---- */
-    var orgs = [];
+    /* ---- organisations: separate pending/unverified/null vs decided reads ---- */
+    var orgPending = [], orgDecided = [];
     try{
-      var o = await RA_SUPA.client.from("organizations").select("*")
+      var oPendingReq = RA_SUPA.client.from("organizations").select("*")
+        .or("verification_status.is.null,and(verification_status.neq.verified,verification_status.neq.rejected)")
+        .order("created_at", { ascending:false }).limit(200);
+      var oDecidedReq = RA_SUPA.client.from("organizations").select("*")
+        .in("verification_status", ["verified", "rejected"])
         .order("created_at", { ascending:false }).limit(50);
-      if(o.error) throw o.error;
-      orgs = o.data || [];
+      var oRes = await Promise.all([oPendingReq, oDecidedReq]);
+      if(oRes[0].error) throw oRes[0].error;
+      if(oRes[1].error) throw oRes[1].error;
+      orgPending = oRes[0].data || [];
+      orgDecided = oRes[1].data || [];
     }catch(err){
       notes.push("Organisation applications could not be read: " + esc(err && err.message ? err.message : err));
     }
-    var orgPending = [], orgDecided = [];
-    orgs.forEach(function(x){
-      (x.verification_status === "verified" || x.verification_status === "rejected" ? orgDecided : orgPending).push(x);
-    });
+    var orgs = orgPending.concat(orgDecided);
 
     /* ---- copy ↔ record matching: each application message copy is checked
        against EVERY application row this admin session can see (name match,
@@ -706,10 +739,10 @@
       var appMsgs = queue.length;
       if(!pros.length && !orgs.length){
         notes.push("The database returned no professional or organisation application rows for this admin session."
-          + (appMsgs ? " " + appMsgs + " application message cop" + (appMsgs === 1 ? "y exists" : "ies exist")
-            + ", but a message copy is not an application record: no application record has been created yet. A record is created automatically when the applicant confirms their email and signs in for the first time, or create it right now with <strong>Create application record</strong> on any copy below. Only if application rows really do exist in the database would the admin read policies be missing instead: run supabase/applications-access.sql once (sections 1–2), then reload." : ""));
+          + (appMsgs ? " " + appMsgs + " legacy application message cop" + (appMsgs === 1 ? "y exists" : "ies exist")
+            + " without a matching application row. Run <code>supabase/auth-triggers-and-normalization.sql</code> and <code>supabase/backfill-stranded-applications.sql</code> once in Supabase, or click <strong>Create application record</strong> on any copy below. If rows already exist in the database, check that <code>supabase/applications-access.sql</code> (sections 1–2) is applied, then reload." : ""));
       } else if(!pros.length && appMsgs){
-        notes.push("Application message copies exist, but no professional rows are visible to this admin session. A record is created when the applicant confirms their email and signs in, or create it directly from a copy below. If rows are present in the database, run supabase/applications-access.sql once (sections 1–2), then reload.");
+        notes.push("Application message copies exist, but no professional rows are visible to this admin session. Run <code>supabase/auth-triggers-and-normalization.sql</code> and <code>supabase/backfill-stranded-applications.sql</code> once, or create a record from a legacy copy below. If rows already exist in the database, verify <code>supabase/applications-access.sql</code> (sections 1–2) is applied, then reload.");
       }
     }
 
@@ -793,11 +826,12 @@
   whenReady(function(connected){
     if(!connected){ renderLocked(); return; }
     line.textContent = "Signed in: checking your role…";
-    RA_AUTH.fetchRole().then(function(role){
-      var u = RA_AUTH.current() || {};
-      if(!u.email){ renderSignedOut(); return; }
+    Promise.all([RA_AUTH.liveUser(), RA_AUTH.fetchRole()]).then(function(res){
+      var live = res && res[0];
+      var role = res && res[1];
+      if(!live || !live.email){ renderSignedOut(); return; }
       if(role !== "admin"){ renderDenied(role); return; }
-      renderAdmin(u);
+      renderAdmin(live);
     }).catch(function(){ renderDenied("role check failed"); });
   });
 })();

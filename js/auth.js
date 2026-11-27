@@ -92,7 +92,7 @@
       var uid = live ? live.id : ((this.current()||{}).supabaseId || "");
       var pro = await RA_SUPA.client.from("professionals")
         .select("id,name,verification_status,qualification,location,created_at")
-        .eq("user_id", uid || "").limit(1);
+        .eq("user_id", uid || "").order("created_at", { ascending: false }).limit(1);
       if(pro && !pro.error && pro.data && pro.data.length) return { path:"professional", row:pro.data[0] };
       if(pro && pro.error) errs.push((pro.error.message || String(pro.error)) + " (professionals)");
     }catch(e){ errs.push(((e && e.message) || String(e)) + " (professionals)"); }
@@ -101,7 +101,7 @@
       if(uid){
         var o1 = await RA_SUPA.client.from("organizations")
           .select("id,name,verification_status,created_at")
-          .eq("user_id", uid).limit(1);
+          .eq("user_id", uid).order("created_at", { ascending: false }).limit(1);
         if(o1 && !o1.error && o1.data && o1.data.length) org = o1;
       }
       if(!org){
@@ -110,7 +110,7 @@
           var pat = String(email).replace(/([\\%_])/g, "\\$1");
           var o2 = await RA_SUPA.client.from("organizations")
             .select("id,name,verification_status,created_at")
-            .ilike("email", pat).limit(1);
+            .ilike("email", pat).order("created_at", { ascending: false }).limit(1);
           if(o2 && !o2.error && o2.data && o2.data.length) org = o2;
           if(o2 && o2.error) errs.push((o2.error.message || String(o2.error)) + " (organizations)");
         }
@@ -232,160 +232,12 @@
     try{ Auth.mode = "demo"; }catch(_){}
   };
 
-  /* ---- Pending professional / organisation applications ----
-     While the confirmation email is still unopened there is NO Supabase session,
-     so the direct application insert is rejected by row-level security. The
-     payload (never a password) is kept on this device and attached to the
-     account automatically after the user confirms the email and signs in.
-     Storage is a LIST keyed by table + applicant e-mail: a second application
-     from the same browser must never overwrite (and silently destroy) an
-     earlier applicant's payload — every stored payload survives until ITS
-     applicant signs in and it flushes. The legacy single-slot key is migrated
-     on read. */
-  function appKey(x){ return String((x && x.table) || "") + "|" + String((x && x.email) || "").toLowerCase(); }
-  Auth.savePendingApplication = function(p){
-    try{
-      var list = Auth.pendingApplications().filter(function(x){ return appKey(x) !== appKey(p); });
-      list.push(p);
-      localStorage.setItem("ra_pending_apps", JSON.stringify(list));
-      localStorage.removeItem("ra_pending_app");   // legacy single slot retired
-    }catch(_){}
-  };
-  Auth.pendingApplications = function(){
-    try{
-      var l = JSON.parse(localStorage.getItem("ra_pending_apps") || "[]");
-      if(Array.isArray(l)){
-        var live = l.filter(function(x){ return x && x.table && x.row; });
-        if(live.length) return live;
-        // An empty list falls through to the legacy key below: an old
-        // single-slot payload must still migrate, never be stranded.
-      }
-    }catch(_){}
-    try{ // migrate the legacy single-slot payload (pre-multi-app builds)
-      var one = JSON.parse(localStorage.getItem("ra_pending_app") || "null");
-      if(one && one.table && one.row){
-        localStorage.setItem("ra_pending_apps", JSON.stringify([one]));
-        localStorage.removeItem("ra_pending_app");
-        return [one];
-      }
-    }catch(_){}
-    return [];
-  };
-  Auth.pendingApplication = function(){ // newest stored payload (compatibility)
-    var l = Auth.pendingApplications();
-    return l.length ? l[l.length - 1] : null;
-  };
-  Auth.dropPendingApplication = function(p){
-    try{
-      var k = appKey(p);
-      var rest = Auth.pendingApplications().filter(function(x){ return appKey(x) !== k; });
-      if(rest.length) localStorage.setItem("ra_pending_apps", JSON.stringify(rest));
-      else localStorage.removeItem("ra_pending_apps");
-      localStorage.removeItem("ra_pending_app");
-    }catch(_){}
-  };
-  Auth.flushPendingApplication = async function(){
-    if(!this.supabaseReady()) return null;
-    var list = this.pendingApplications();
-    if(!list.length) return null;
-    // The live session is the authority when one exists. A mirrored login only
-    // decides WHEN NO SESSION resolves — and that path can never produce a
-    // wrong link: every insert below then goes out unauthenticated and the
-    // row-level policies refuse it (payload kept for the next real sign-in).
-    var live = await this.liveUser();
-    var me = this.current() || {};
-    var who = live ? { id:String(live.id), email:String(live.email) }
-            : (me && me.supabaseId && me.email
-               ? { id:String(me.supabaseId), email:String(me.email) } : null);
-    if(!who) return null;
-    // Every payload names its applicant: attach ONLY the payload whose e-mail
-    // matches the signed-in account — never another person's application.
-    var mine = list.filter(function(p){
-      var pe = p.email ? String(p.email).toLowerCase() : "";
-      return !!pe && pe === String(who.email).toLowerCase();
-    });
-    if(!mine.length) return null;
-    var first = null;
-    for(var i = 0; i < mine.length; i++){
-      var p = mine[i];
-      try{
-        var row = p.row;
-        if(p.table === "professionals"){
-          // Already recorded for this account? Then this payload is history:
-          // keep the record that exists and retire the payload silently —
-          // exactly the rule 23505 applies to, checked before we can even
-          // form a second row. (A rejected/unverified row does NOT block a
-          // legitimate re-application — only pending/approved records do.)
-          var own = await RA_SUPA.client.from("professionals")
-            .select("id, verification_status").eq("user_id", who.id)
-            .in("verification_status", ["pending","verified"]).limit(1);
-          if(own && !own.error && own.data && own.data.length){
-            // Heal the record if its specialisation rows never attached.
-            if(p.extraTable && Array.isArray(row.consultation_options) && row.consultation_options.length){
-              try{
-                var exHeal = await RA_SUPA.client.from(p.extraTable)
-                  .upsert(row.consultation_options.map(function(s){ return { professional_id: row.id, specialization: s }; }),
-                          { onConflict:"professional_id,specialization", ignoreDuplicates:true });
-                if(exHeal && exHeal.error) throw new Error(exHeal.error.message);
-              }catch(e){
-                if(window.console && console.warn) console.warn("RightAware: specialisation rows not attached:", (e && e.message) || String(e));
-                continue; // keep the payload: retry next sign-in
-              }
-            }
-            this.dropPendingApplication(p);
-            if(!first) first = { table:p.table, ref:p.ref || null };
-            continue;
-          }
-          row.user_id = who.id;
-        }
-        // A payload saved while signed out carries no specialisation rows
-        // (they could not be authorised then): rebuild them from the row's own
-        // consultation options BEFORE the insert so both the success path and
-        // the 23505 retry path below can attach a complete record.
-        if(p.table === "professionals" && p.extraTable && (!p.extraRows || !p.extraRows.length)
-           && Array.isArray(row.consultation_options) && row.consultation_options.length){
-          p.extraRows = row.consultation_options.map(function(s){
-            return { professional_id: row.id, specialization: s };
-          });
-        }
-        var r = await RA_SUPA.client.from(p.table).insert(row);
-        if(r.error){
-          // 23505 = the row from an earlier sign-in already exists — make sure
-          // its specialisation rows exist too (idempotent upsert), clear the
-          // payload (no more retries) and stay quiet: nothing new attached.
-          if(r.error.code === "23505"){
-            if(p.extraTable && p.extraRows && p.extraRows.length){
-              try{
-                var ex0 = await RA_SUPA.client.from(p.extraTable)
-                  .upsert(p.extraRows, { onConflict:"professional_id,specialization", ignoreDuplicates:true });
-                if(ex0 && ex0.error) throw new Error(ex0.error.message);
-              }catch(e){
-                if(window.console && console.warn) console.warn("RightAware: specialisation rows not attached:", (e && e.message) || String(e));
-                continue; // keep the payload: retry the specialisations next sign-in
-              }
-            }
-            this.dropPendingApplication(p); if(!first) first = { table:p.table, ref:p.ref || null };
-          }
-          continue;                       // else: still not allowed — retry next sign-in
-        }
-        if(p.extraTable && p.extraRows && p.extraRows.length){
-          try{
-            var exr = await RA_SUPA.client.from(p.extraTable)
-              .upsert(p.extraRows, { onConflict:"professional_id,specialization", ignoreDuplicates:true });
-            if(exr && exr.error) throw new Error(exr.error.message);
-          }catch(e){
-            // The main row exists; the specialisation rows failed. Keep the
-            // payload (retry next sign-in) and say so instead of vanishing.
-            if(window.console && console.warn) console.warn("RightAware: specialisation rows not attached:", (e && e.message) || String(e));
-            continue;
-          }
-        }
-        this.dropPendingApplication(p);
-        if(!first) first = { table:p.table, ref:p.ref || null };
-      }catch(_){}
-    }
-    return first;
-  };
+  /* Single-owner signup intake:
+     New-account partner applications are created atomically inside PostgreSQL
+     by tr_user_signup_intake (auth.users AFTER INSERT trigger). Existing signed-in
+     accounts submit directly via authenticated INSERT / ra_resubmit_professional.
+     The legacy localStorage ra_pending_apps / flushPendingApplication secondary
+     writer is retired; stale browser keys are purged on sign-in. */
   try{
     document.addEventListener("ra:backend-ready", function(){
       try{
@@ -395,8 +247,7 @@
           if(session && session.user) Auth.mirrorSession(session.user);
           if(ev === "SIGNED_OUT") Auth.logout();
           if(ev === "SIGNED_IN" || ev === "INITIAL_SESSION"){
-            // Attach an application submitted before the confirmation email was opened.
-            setTimeout(function(){ Auth.flushPendingApplication(); }, 800);
+            try{ localStorage.removeItem("ra_pending_apps"); localStorage.removeItem("ra_pending_app"); }catch(_){}
           }
         });
       }catch(_){}

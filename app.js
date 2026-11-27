@@ -164,7 +164,7 @@
       var resourcesActive = page === "resources.html";
       var contactActive = page === "contact.html";
       var helpActive = page === "help.html";
-      var moreActive = page === "laws.html" || page === "organizations.html" || page === "organization.html" || page === "lawyers.html" || page === "ai.html" || page === "printables.html" || page === "videos.html" || page.indexOf("arrest-rights.html") !== -1;
+      var moreActive = page === "laws.html" || page === "organizations.html" || page === "organization.html" || page === "lawyers.html" || page === "partners.html" || page === "ai.html" || page === "printables.html" || page === "videos.html" || page.indexOf("arrest-rights.html") !== -1;
 
       nav.innerHTML = ''
         + '<a href="' + base + 'index.html"' + (homeActive ? ' class="active"' : '') + '>Home</a>'
@@ -196,7 +196,7 @@
         + '          <span class="nav-mega-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg></span>'
         + '          <span class="nav-mega-content">'
         + '            <span class="nav-mega-title">Organizations</span>'
-        + '            <span class="nav-mega-desc">Public complaint commissions &amp; 36 desks</span>'
+        + '            <span class="nav-mega-desc">Public complaint commissions &amp; 37 desks</span>'
         + '          </span>'
         + '        </a>'
         + '        <a class="nav-dropdown-item' + (page === "lawyers.html" ? " active" : "") + '" href="' + base + 'lawyers.html" role="menuitem">'
@@ -236,6 +236,10 @@
         + '      </div>'
         + '    </div>'
         + '    <div class="nav-mega-footer">'
+        + '      <a class="nav-mega-foot-link" href="' + base + 'partners.html">'
+        + '        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>'
+        + '        Strategic Partners'
+        + '      </a>'
         + '      <a class="nav-mega-foot-link" href="' + base + 'videos.html">'
         + '        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>'
         + '        Civic Video Guides'
@@ -280,7 +284,7 @@
         + '  <a href="' + base + 'index.html"' + (page === "index.html" || page === "" ? ' class="active"' : '') + '>Home</a>'
         + '  <a href="' + base + 'rights.html"' + (page === "rights.html" || page.indexOf("topic.html") !== -1 ? ' class="active"' : '') + '>Explore Rights (28 Guides)</a>'
         + '  <a href="' + base + 'laws.html"' + (page === "laws.html" ? ' class="active"' : '') + '>Laws Library (Acts &amp; Codes)</a>'
-        + '  <a href="' + base + 'organizations.html"' + (page === "organizations.html" || page === "organization.html" ? ' class="active"' : '') + '>Organizations &amp; 36 Hotlines</a>'
+        + '  <a href="' + base + 'organizations.html"' + (page === "organizations.html" || page === "organization.html" ? ' class="active"' : '') + '>Organizations &amp; 37 Hotlines</a>'
         + '  <a href="' + base + 'lawyers.html"' + (page === "lawyers.html" ? ' class="active"' : '') + '>Legal Directory (Lawyers)</a>'
         + '  <a href="' + base + 'resources.html"' + (page === "resources.html" ? ' class="active"' : '') + '>Resources &amp; Toolkits</a>'
         + '  <div class="mobile-nav-section-title">Emergency &amp; AI Tools</div>'
@@ -290,6 +294,7 @@
         + '  <a href="' + base + 'videos.html"' + (page === "videos.html" ? ' class="active"' : '') + '>Civic Video Guides</a>'
         + '  <div class="mobile-nav-section-title">About &amp; Civic Desk</div>'
         + '  <a href="' + base + 'about.html"' + (page === "about.html" ? ' class="active"' : '') + '>About RightAware Mission</a>'
+        + '  <a href="' + base + 'partners.html"' + (page === "partners.html" ? ' class="active"' : '') + '>Strategic Partners</a>'
         + '  <a href="' + base + 'contact.html"' + (page === "contact.html" ? ' class="active"' : '') + '>Contact Civic Desk</a>'
         + '  <div class="mobile-nav-section-title">Account &amp; Workspace</div>'
         + authLink
@@ -888,7 +893,7 @@
           + '    </a>'
           + '    <a href="' + base + 'organizations.html" class="ra-subnav-pill' + (path === "organizations.html" || path === "organization.html" ? ' active' : '') + '"' + (path === "organizations.html" ? ' aria-current="page"' : '') + '>'
           + '      <svg class="ra-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>'
-          + '      36 Statutory Desks'
+          + '      37 Statutory Desks'
           + '    </a>'
           + '    <a href="' + base + 'lawyers.html" class="ra-subnav-pill' + (path === "lawyers.html" ? ' active' : '') + '"' + (path === "lawyers.html" ? ' aria-current="page"' : '') + '>'
           + '      <svg class="ra-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>'

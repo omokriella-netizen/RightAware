@@ -973,8 +973,8 @@
 
 <!-- Script Architecture -->
 <script src="js/config.js"></script>
-<script src="js/auth.js?v=db6"></script>
-<script src="js/db.js?v=db6"></script>
+<script src="js/auth.js?v=db7"></script>
+<script src="js/db.js?v=db7"></script>
 <script src="js/chat-state.js"></script>
 <script src="app.js"></script>
 
@@ -1579,7 +1579,16 @@
 
     if(RA_AUTH.supabaseReady()){
       RA_AUTH.myApplication().then(function(app){
-        if(!app || app.error) return;
+        if(!app) return;
+        if(app.error){
+          var errCard = document.createElement("article");
+          errCard.className = "card";
+          errCard.innerHTML = '<span class="tag">Live Application</span>'
+            + '<h3 style="margin-top:.4rem">Application status unavailable</h3>'
+            + '<p style="font-size:0.85rem;color:var(--muted);">' + esc(app.error) + '</p>';
+          box.appendChild(errCard);
+          return;
+        }
         var st = app.row.verification_status;
         var isPro = app.path === "professional";
         var label = st === "verified" ? (isPro ? "VERIFIED LEGAL PROFESSIONAL" : "VERIFIED ORGANIZATION")
@@ -1593,7 +1602,8 @@
         extra.innerHTML = '<span class="tag">Live Application</span>'
           + '<h3 style="margin-top:.4rem">' + (isPro ? "Professional Application" : "Organisation Application") + '</h3>'
           + '<p><strong>' + esc(app.row.name) + '</strong> &bull; <span class="' + pill + '">' + label + '</span></p>'
-          + (st === "verified" ? '<p><a class="btn btn-primary btn-sm" href="' + (isPro ? "professional.html" : "organization.html") + '">Open Verified Workspace &rarr;</a></p>' : '');
+          + (st === "verified" ? '<p><a class="btn btn-primary btn-sm" href="' + (isPro ? "professional.html" : "organization.html") + '">Open Verified Workspace &rarr;</a></p>' : '')
+          + ((isPro && (st === "rejected" || st === "unverified")) ? '<p><a class="btn btn-outline btn-sm" href="signup.html?path=professional">Update &amp; Resubmit Application &rarr;</a></p>' : '');
         box.appendChild(extra);
       }).catch(function(){});
     }
@@ -1712,13 +1722,6 @@
   renderNotif();
   renderStatusCards();
   fillProfileForm();
-
-  // Flush any pending application receipt submitted prior to email confirmation
-  if(RA_AUTH.supabaseReady()){
-    RA_AUTH.flushPendingApplication().then(function(r){
-      if(r) renderStatusCards();
-    });
-  }
 })();
 </script>
 </body>

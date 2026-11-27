@@ -60,7 +60,8 @@ window.RA_ORGS = window.getAuthoritativeOrgs();
 window.RA_SEARCH_INDEX = function(){
   const pages = [
     { title:"Home", url:"index.html", text:"home rightaware understand rights know power get started explore police bail rent salary" },
-    { title:"About Us", url:"about.html", text:"about mission vision purpose civic tech" },
+    { title:"About Us", url:"about.html", text:"about mission vision purpose civic tech partners" },
+    { title:"Strategic Partners", url:"partners.html", text:"partners dravsi legaltech innovators lti ngo collaboration rc 8951070 rc 8972324" },
     { title:"Explore Rights", url:"rights.html", text:"explore rights library categories search police arrest tenancy employment" },
     { title:"Laws & Constitution Library", url:"laws.html", text:"laws constitution acts regulations documents legal library search download acja" },
     { title:"Video Library", url:"videos.html", text:"videos watch learn visual explainers arrest tenant scam" },
@@ -97,5 +98,14 @@ window.RA_SEARCH_INDEX = function(){
       (o.services||[]).join(" "),o.who_they_help,o.keywords,o.country,o.state,o.city,
       o.location,o.coverage].filter(Boolean).join(" ")).toLowerCase()
   }));
-  return pages.concat(orgs, rights, laws, faqs, videos);
+  const partners = (window.RA_PARTNERS||[]).map(p=>({
+    kind:"partner", partnerId:p.id,
+    title:"Partner: "+p.name+(p.acronym?" ("+p.acronym+")":""),
+    url:"partners.html#partner-"+encodeURIComponent(p.id),
+    text:([p.name,p.acronym,p.category,p.roleSummary,p.registration,p.motto,p.mission,
+      p.summary,p.collaborations,p.location,p.email,p.phone,p.website,
+      (p.objectives||[]).map(o=>o.title+" "+o.detail).join(" "),
+      (p.offices||[]).join(" ")].filter(Boolean).join(" ")).toLowerCase()
+  }));
+  return pages.concat(partners, orgs, rights, laws, faqs, videos);
 };

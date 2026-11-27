@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>Organizations Directory | RightAware</title>
-<meta name="description" content="Rights-protection agency directory: search 36 organisations in Nigeria and worldwide across legal aid, human rights, GBV, and digital rights, with published official contacts."/>
+<meta name="description" content="Rights-protection agency directory: search 37 organisations in Nigeria and worldwide across legal aid, human rights, GBV, humanitarian support, and digital rights, with published official contacts."/>
 <link rel="icon" href="assets/images/favicon-32.png" type="image/png"/>
 <link rel="apple-touch-icon" href="apple-touch-icon.png"/>
 <link rel="manifest" href="site.webmanifest"/>
@@ -11,12 +11,12 @@
 <meta property="og:type" content="website"/>
 <meta property="og:site_name" content="RightAware"/>
 <meta property="og:title" content="Organizations Directory | RightAware"/>
-<meta property="og:description" content="Rights-protection agency directory: search 36 organisations in Nigeria and worldwide across legal aid, human rights, GBV, and digital rights, with published official contacts."/>
+<meta property="og:description" content="Rights-protection agency directory: search 37 organisations in Nigeria and worldwide across legal aid, human rights, GBV, humanitarian support, and digital rights, with published official contacts."/>
 <meta property="og:url" content="https://www.rightaware.ng/organizations.html"/>
 <meta property="og:image" content="https://www.rightaware.ng/assets/images/hero-citizens.jpg"/>
 <meta name="twitter:card" content="summary_large_image"/>
 <meta name="twitter:title" content="Organizations Directory | RightAware"/>
-<meta name="twitter:description" content="Rights-protection agency directory: search 36 organisations in Nigeria and worldwide across legal aid, human rights, GBV, and digital rights, with published official contacts."/>
+<meta name="twitter:description" content="Rights-protection agency directory: search 37 organisations in Nigeria and worldwide across legal aid, human rights, GBV, humanitarian support, and digital rights, with published official contacts."/>
 <link rel="canonical" href="https://www.rightaware.ng/organizations.html"/>
 <link rel="stylesheet" href="styles.css?v=2.4"/>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -111,7 +111,7 @@
 <main id="main">
 <section class="page-hero"><div class="container rv">
   <span class="eyebrow">Organizations</span><h1>Rights-protection directory</h1>
-  <p class="lead-dark"><strong>36 organisations</strong> (18 Nigerian and 18 international) searchable by issue, with published phone, email, website, or directory page for each. <strong>All listings are compiled from verified statutory sources and official directories.</strong></p>
+  <p class="lead-dark"><strong>37 organisations</strong> (19 Nigerian and 18 international) searchable by issue, with published phone, email, website, or directory page for each. <strong>All listings are compiled from verified statutory sources, official directories, and RightAware partner records.</strong></p>
   <form id="orgSearch" class="search-form" role="search" style="margin:1.2rem 0 0"><input id="orgQ" type="search" placeholder="Search: try 'police abuse', 'free lawyer', 'rape', 'refugee'…" aria-label="Search organizations"/><button class="btn btn-primary" type="submit">Search</button></form>
 </div></section>
 <section class="section"><div class="container">
@@ -119,7 +119,7 @@
   <div id="orgTypes" class="cards-grid"></div>
 </div></section>
 <section class="section section-alt" id="directory"><div class="container">
-  <div class="section-head rv"><span class="eyebrow">The directory</span><h2>Find an organisation <span class="pill" id="dirCount">36 LISTED</span></h2><p>Names, specialisations and contact points as published in the official <em>RightAware Rights Protection Agencies Directory</em>. Search using terms relevant to your issue, such as "police abuse", "free lawyer", "rape", or "refugee", or filter by type, focus, country, and Nigerian state.</p></div>
+  <div class="section-head rv"><span class="eyebrow">The directory</span><h2>Find an organisation <span class="pill" id="dirCount">37 LISTED</span></h2><p>Names, specialisations and contact points as published in the official <em>RightAware Rights Protection Agencies Directory</em>. Search using terms relevant to your issue, such as "police abuse", "free lawyer", "rape", or "refugee", or filter by type, focus, country, and Nigerian state.</p></div>
   <div id="dirFilters" class="rv" style="display:grid;gap:.6rem;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-bottom:1.1rem">
     <input id="dirQ" type="search" placeholder="Search the directory…" aria-label="Search the organisation directory" style="padding:.7rem .9rem;border:1px solid rgba(11,107,58,.25);border-radius:10px;font:inherit"/>
     <select id="fType" aria-label="Filter by organisation type" style="padding:.7rem .9rem;border:1px solid rgba(11,107,58,.25);border-radius:10px;font:inherit;background:#fff"></select>
@@ -161,6 +161,7 @@
       <a href="help.html#report">Report an Incident</a>
       <a href="resources.html#faqs">Civic FAQs</a>
       <a href="about.html">About Our Mission</a>
+      <a href="partners.html">Strategic Partners</a>
       <a href="contact.html">Contact Civic Desk</a>
     </div>
     <div>
@@ -190,6 +191,7 @@
   <div class="footer-bottom container"><small>© <span data-year>2026</span> RightAware <span class="ra-flag-wrapper"><svg class="ra-flag-ng" width="16" height="11" viewBox="0 0 24 16" aria-label="Nigeria" role="img"><rect width="8" height="16" fill="#008753"/><rect x="8" width="8" height="16" fill="#FFFFFF"/><rect x="16" width="8" height="16" fill="#008753"/></svg></span> • Open-access civic awareness for all Nigerians</small></div>
 </footer>
 <script src="js/config.js"></script>
+<script src="content/partners.js"></script>
 <script src="content/organizations.js"></script>
 <script src="app.js"></script>
 <script>
@@ -252,6 +254,9 @@
     const svc=(o.services||[]).map(esc).join("; ");
     const srcName=window.RA_ORG_SOURCE||"RightAware Rights Protection Agencies Directory";
     const srcDate=window.RA_ORG_SOURCE_DATE||"4 October 2026";
+    const srcLinkHtml=/^https?:\/\//i.test(o.source_url||"")
+      ?'<a class="link" href="'+esc(o.source_url)+'" target="_blank" rel="noopener nofollow">'+esc(o.source_url)+' ↗</a>'
+      :'<a class="link" href="'+esc(o.source_url)+'">'+esc(o.source_url)+'</a>';
     profBox.innerHTML='<div class="cards-grid">'
       +'<article class="card rv" style="grid-column:1/-1">'
       +'<p><a class="link" href="organizations.html">← Back to the directory</a></p>'
@@ -265,7 +270,7 @@
       +'<p><strong>Location &amp; coverage:</strong> '+esc(placeLine(o))+'</p>'
       +contactLines(o)
       +(o.contactNote?'<p><small><strong>Contact note:</strong> '+esc(o.contactNote)+'</small></p>':'')
-      +'<p><small><strong>Source:</strong> '+esc(srcName)+' · official publication record (<a class="link" href="'+esc(o.source_url)+'" target="_blank" rel="noopener nofollow">'+esc(o.source_url)+' ↗</a>). <span class="badge-verified">Verified Directory Listing</span></small></p>'
+      +'<p><small><strong>Source:</strong> '+esc(o.source||srcName)+' · official publication record ('+srcLinkHtml+'). <span class="badge-verified">Verified Directory Listing</span></small></p>'
       +'</article></div>';
   }
   function applyQuery(v){
@@ -309,7 +314,7 @@
       document.addEventListener("ra:backend-ready",function(){loadLiveOrgs();},{once:true});
       return;
     }
-    RA_SUPA.client.from("organizations")
+    RA_SUPA.client.from("public_organizations")
       .select("id,name,description,services,specialization,location,address,website,verification_status,verified_at")
       .eq("verification_status","verified")
       .order("verified_at",{ascending:false}).limit(8)

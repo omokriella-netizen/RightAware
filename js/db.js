@@ -101,7 +101,7 @@
     saveSettings(s){ LS.set("ra_settings", s); }
   };
   window.RA_DB = DB;
-  DB.v = "db6";   // code-version marker: production must run db6 (db5 sync engine + auth-flow hardening)
+  DB.v = "db7";   // code-version marker: production must run db7 (single-owner trigger intake + locked resubmission)
 
   /* ---- Supabase remote (used when RA_SUPA is ready; local-first otherwise) ----
      Local collections stay the offline cache; syncNow() mirrors them to Supabase

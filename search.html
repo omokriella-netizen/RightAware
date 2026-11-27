@@ -166,6 +166,7 @@
 <script src="data.js"></script>
 <script src="content/rights.js"></script>
 <script src="content/laws.js"></script>
+<script src="content/partners.js"></script>
 <script src="content/organizations.js"></script>
 <script src="js/config.js"></script>
 <script src="app.js"></script>
@@ -221,7 +222,7 @@
           ? "laws.html?doc="+encodeURIComponent(x.e.lawId)+"&q="+encodeURIComponent(raw)
           : "laws.html?doc="+encodeURIComponent(x.e.lawId);
       }
-      var tag=x.e.kind==="org"?'<span class="pill">organisation</span><br/>':x.e.title.indexOf("Law:")===0?'<span class="tag tag-soon">law document</span><br/>':"";
+      var tag=x.e.kind==="partner"?'<span class="pill-green">partner</span><br/>':x.e.kind==="org"?'<span class="pill">organisation</span><br/>':x.e.title.indexOf("Law:")===0?'<span class="tag tag-soon">law document</span><br/>':"";
       return '<div class="result">'+tag+'<strong>'+x.e.title+'</strong><br/><a class="link" href="'+url+'">Open →</a></div>';
     }).join("") : '';
 

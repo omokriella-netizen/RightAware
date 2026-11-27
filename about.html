@@ -18,7 +18,7 @@
 <meta name="twitter:title" content="About Us | RightAware"/>
 <meta name="twitter:description" content="Who RightAware is: mission, vision, objectives, how it works, who it serves, disclaimer and partnerships."/>
 <link rel="canonical" href="https://www.rightaware.ng/about.html"/>
-<link rel="stylesheet" href="styles.css?v=2.3"/>
+<link rel="stylesheet" href="styles.css?v=2.5"/>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400..700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -480,7 +480,18 @@
       </div>
     </div>
 
-    <!-- Zone 9: Institutional Partnerships CTA -->
+    <!-- Zone 9: Strategic Partners -->
+    <section class="rv" id="partners" style="margin-top:2.8rem">
+      <div class="section-head">
+        <span class="eyebrow">Institutional Collaboration</span>
+        <h2>Our Strategic Partners</h2>
+        <p>Humanitarian NGOs and LegalTech organizations collaborating with RightAware to strengthen community support and access to justice.</p>
+      </div>
+      <div id="aboutPartnersGrid" class="ra-partner-grid"></div>
+      <p style="margin-top:1rem"><a class="link" href="partners.html">View full partner profiles →</a></p>
+    </section>
+
+    <!-- Zone 10: Institutional Partnerships CTA -->
     <div class="cta-banner rv" style="margin-top:2.5rem">
       <div>
         <h3>Partner, contribute, or correct a statute</h3>
@@ -512,6 +523,7 @@
       <a href="help.html#report">Report an Incident</a>
       <a href="resources.html#faqs">Civic FAQs</a>
       <a href="about.html">About Our Mission</a>
+      <a href="partners.html">Strategic Partners</a>
       <a href="contact.html">Contact Civic Desk</a>
     </div>
     <div>
@@ -541,6 +553,14 @@
   <div class="footer-bottom container"><small>© <span data-year>2026</span> RightAware <span class="ra-flag-wrapper"><svg class="ra-flag-ng" width="16" height="11" viewBox="0 0 24 16" aria-label="Nigeria" role="img"><rect width="8" height="16" fill="#008753"/><rect x="8" width="8" height="16" fill="#FFFFFF"/><rect x="16" width="8" height="16" fill="#008753"/></svg></span> • Open-access civic awareness for all Nigerians</small></div>
 </footer>
 <script src="js/config.js"></script>
+<script src="content/partners.js"></script>
 <script src="app.js"></script>
+<script>
+(function () {
+  if (typeof window.RA_MOUNT_PARTNERS === "function") {
+    window.RA_MOUNT_PARTNERS("aboutPartnersGrid", { expandDetails: false, showProfileLink: true });
+  }
+})();
+</script>
 </body>
 </html>

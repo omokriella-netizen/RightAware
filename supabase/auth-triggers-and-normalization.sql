@@ -54,6 +54,7 @@ CREATE POLICY own_org_member ON public.organizations
     )
   );
 
+DROP POLICY IF EXISTS own_org_membership_read ON public.organization_members;
 CREATE POLICY own_org_membership_read ON public.organization_members
   FOR SELECT TO authenticated
   USING (user_id = auth.uid());
@@ -70,7 +71,7 @@ CREATE OR REPLACE FUNCTION public.ra_update_own_organization(
   p_address text,
   p_phone text,
   p_website text
-) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions AS $$
 DECLARE
   v_uid uuid := auth.uid();
   v_old_logo text;
@@ -127,27 +128,119 @@ REVOKE ALL ON FUNCTION public.ra_update_own_organization FROM public, anon;
 GRANT EXECUTE ON FUNCTION public.ra_update_own_organization TO authenticated;
 
 -- ============================================================================
--- 3. Bulletproof Intake Trigger on auth.users (AFTER INSERT)
+-- 3. FK-Safe Deduplication & Partial Unique Index on professionals(user_id)
 -- ============================================================================
--- Unpacks raw_user_meta_data safely.
--- Never crashes user creation even on malformed optional client metadata.
--- Hardcodes verification_status = 'pending' and is_demo = false.
+-- Enforce strict 1:1 ownership between auth.users and public.professionals
+-- (for non-null user_id rows) so concurrent trigger + RPC paths are safely
+-- idempotent via ON CONFLICT without TOCTOU races.
+-- Child FK verification:
+--   - professional_specializations: PK (professional_id, specialization) -> merged via ON CONFLICT DO NOTHING
+--   - professional_reviews: PK (id) ONLY (no other unique constraint) -> safe to repoint
+--   - consultations: PK (id), no ON DELETE CASCADE -> repointed before delete
+--   - payments: PK (id), unique (reference), no ON DELETE CASCADE -> repointed before delete
+-- ============================================================================
+
+DO $$
+DECLARE
+  v_dup record;
+  v_winner_id text;
+  v_loser_ids text[];
+BEGIN
+  FOR v_dup IN
+    SELECT user_id
+      FROM public.professionals
+     WHERE user_id IS NOT NULL
+     GROUP BY user_id
+    HAVING count(*) > 1
+  LOOP
+    SELECT id INTO v_winner_id
+      FROM public.professionals
+     WHERE user_id = v_dup.user_id
+     ORDER BY
+       CASE verification_status
+         WHEN 'verified'   THEN 1
+         WHEN 'pending'    THEN 2
+         WHEN 'unverified' THEN 3
+         WHEN 'rejected'   THEN 4
+         ELSE 5
+       END ASC,
+       updated_at DESC NULLS LAST,
+       created_at DESC NULLS LAST,
+       id DESC
+     LIMIT 1;
+
+    SELECT array_agg(id) INTO v_loser_ids
+      FROM public.professionals
+     WHERE user_id = v_dup.user_id
+       AND id <> v_winner_id;
+
+    IF v_loser_ids IS NOT NULL AND array_length(v_loser_ids, 1) > 0 THEN
+      INSERT INTO public.professional_specializations (professional_id, specialization)
+      SELECT v_winner_id, s.specialization
+        FROM public.professional_specializations s
+       WHERE s.professional_id = ANY(v_loser_ids)
+      ON CONFLICT (professional_id, specialization) DO NOTHING;
+
+      UPDATE public.consultations
+         SET professional_id = v_winner_id
+       WHERE professional_id = ANY(v_loser_ids);
+
+      UPDATE public.payments
+         SET professional_id = v_winner_id
+       WHERE professional_id = ANY(v_loser_ids);
+
+      UPDATE public.professional_reviews
+         SET professional_id = v_winner_id
+       WHERE professional_id = ANY(v_loser_ids);
+
+      INSERT INTO public.audit_logs (actor, action, entity, entity_id, meta)
+      VALUES (
+        v_dup.user_id,
+        'deduplicate_professional_rows',
+        'professionals',
+        v_winner_id,
+        jsonb_build_object('removed_ids', to_jsonb(v_loser_ids))
+      );
+
+      DELETE FROM public.professionals
+       WHERE id = ANY(v_loser_ids);
+    END IF;
+  END LOOP;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS professionals_user_id_uniq
+  ON public.professionals (user_id)
+  WHERE user_id IS NOT NULL;
+
+-- ============================================================================
+-- 4. Single-Owner Intake Trigger on auth.users (AFTER INSERT)
+-- ============================================================================
+-- * Citizen signups (path = 'user' or unset) only touch public.profiles
+--   (isolated fail-open block) and never enter partner intake branches.
+-- * Partner signups (professional / organisation) parse optional metadata
+--   defensively and FAIL LOUD if the partner insert itself fails, so GoTrue
+--   never strands an auth.users account without an application record.
+-- * search_path includes extensions so pgcrypto's gen_random_bytes resolves.
+-- * Uses ON CONFLICT (user_id) WHERE user_id IS NOT NULL DO NOTHING for
+--   concurrency-safe idempotency.
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION public.tr_handle_user_signup_intake()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions AS $$
 DECLARE
   v_path text;
   v_name text;
   v_phone text;
   v_prof_id text;
+  v_inserted_prof_id text;
   v_org_id text;
+  v_inserted_org_id text;
   v_specs text[];
   v_services text[];
   v_langs text[];
   v_elem text;
 BEGIN
-  -- Always populate base public profile
+  -- Always populate base public profile (fail-open for citizen resilience)
   v_name := coalesce(nullif(trim(NEW.raw_user_meta_data->>'name'), ''), 'Member');
   v_phone := nullif(trim(NEW.raw_user_meta_data->>'phone'), '');
 
@@ -158,8 +251,8 @@ BEGIN
       v_name,
       NEW.email,
       v_phone,
-      coalesce(NEW.raw_user_meta_data->>'state', ''),
-      coalesce(NEW.raw_user_meta_data->>'language', 'English'),
+      coalesce(nullif(trim(NEW.raw_user_meta_data->>'state'), ''), ''),
+      coalesce(nullif(trim(NEW.raw_user_meta_data->>'language'), ''), 'English'),
       now(),
       now()
     ) ON CONFLICT (id) DO UPDATE
@@ -167,114 +260,116 @@ BEGIN
           email = EXCLUDED.email,
           updated_at = now();
   EXCEPTION WHEN OTHERS THEN
-    -- Fail open for base profile to ensure GoTrue does not abort account creation
+    -- Fail open for base profile only so citizen signups are not blocked
     RAISE WARNING 'RightAware: profiles insert notice: %', SQLERRM;
   END;
 
-  v_path := lower(coalesce(NEW.raw_user_meta_data->>'path', 'user'));
+  v_path := lower(coalesce(nullif(trim(NEW.raw_user_meta_data->>'path'), ''), 'user'));
 
-  -- PATHWAY A: Legal Professional Application
+  -- PATHWAY A: Legal Professional Application (fail-loud; no silent swallow)
   IF v_path = 'professional' THEN
-    BEGIN
-      -- Parse arrays defensively from JSON metadata
-      v_specs := ARRAY[]::text[];
-      IF jsonb_typeof(NEW.raw_user_meta_data->'specializations') = 'array' THEN
-        FOR v_elem IN SELECT jsonb_array_elements_text(NEW.raw_user_meta_data->'specializations') LOOP
-          IF trim(v_elem) <> '' THEN v_specs := array_append(v_specs, trim(v_elem)); END IF;
-        END LOOP;
-      END IF;
+    v_specs := ARRAY[]::text[];
+    IF jsonb_typeof(NEW.raw_user_meta_data->'specializations') = 'array' THEN
+      FOR v_elem IN SELECT jsonb_array_elements_text(NEW.raw_user_meta_data->'specializations') LOOP
+        IF v_elem IS NOT NULL AND trim(v_elem) <> '' THEN
+          v_specs := array_append(v_specs, trim(v_elem));
+        END IF;
+      END LOOP;
+    END IF;
 
+    v_langs := ARRAY[]::text[];
+    IF jsonb_typeof(NEW.raw_user_meta_data->'languages') = 'array' THEN
+      FOR v_elem IN SELECT jsonb_array_elements_text(NEW.raw_user_meta_data->'languages') LOOP
+        IF v_elem IS NOT NULL AND trim(v_elem) <> '' THEN
+          v_langs := array_append(v_langs, trim(v_elem));
+        END IF;
+      END LOOP;
+    END IF;
+    IF coalesce(array_length(v_langs, 1), 0) = 0 THEN
       v_langs := ARRAY['English']::text[];
-      IF jsonb_typeof(NEW.raw_user_meta_data->'languages') = 'array' THEN
-        v_langs := ARRAY[]::text[];
-        FOR v_elem IN SELECT jsonb_array_elements_text(NEW.raw_user_meta_data->'languages') LOOP
-          IF trim(v_elem) <> '' THEN v_langs := array_append(v_langs, trim(v_elem)); END IF;
-        END LOOP;
-      END IF;
+    END IF;
 
-      v_prof_id := 'prof-' || encode(gen_random_bytes(6), 'hex');
+    v_prof_id := 'prof-' || encode(gen_random_bytes(6), 'hex');
 
-      -- Insert application row locked to NEW.id and 'pending' status
-      INSERT INTO public.professionals (
-        id, user_id, name, qualification, experience_yrs,
-        location, languages, bio, consultation_options, fee_note,
-        availability, verification_status, is_demo, rating_avg, ratings_count,
-        created_at, updated_at
-      ) VALUES (
-        v_prof_id,
-        NEW.id,
-        v_name,
-        coalesce(nullif(trim(NEW.raw_user_meta_data->>'qualification'), ''), 'Legal Practitioner'),
-        nullif(trim(NEW.raw_user_meta_data->>'experience_yrs'), ''),
-        coalesce(NEW.raw_user_meta_data->>'location', 'Lagos'),
-        v_langs,
-        coalesce(nullif(trim(NEW.raw_user_meta_data->>'bio'), ''), 'Application submitted via RightAware registration.'),
-        v_specs,
-        nullif(trim(NEW.raw_user_meta_data->>'fee_note'), ''),
-        coalesce(NEW.raw_user_meta_data->>'availability', 'Open to new requests'),
-        'pending', -- HARDCODED: client cannot forge verified status
-        false,
-        0,
-        0,
-        now(),
-        now()
-      ) ON CONFLICT DO NOTHING;
+    INSERT INTO public.professionals (
+      id, user_id, name, photo_path, qualification, experience_yrs,
+      location, languages, bio, consultation_options, fee_note,
+      availability, verification_status, verification_source, is_demo,
+      rating_avg, ratings_count, created_at, updated_at
+    ) VALUES (
+      v_prof_id,
+      NEW.id,
+      v_name,
+      nullif(trim(NEW.raw_user_meta_data->>'photo_path'), ''),
+      coalesce(nullif(trim(NEW.raw_user_meta_data->>'qualification'), ''), 'Legal Practitioner'),
+      nullif(trim(NEW.raw_user_meta_data->>'experience_yrs'), ''),
+      coalesce(nullif(trim(NEW.raw_user_meta_data->>'location'), ''), 'Lagos'),
+      v_langs,
+      coalesce(nullif(trim(NEW.raw_user_meta_data->>'bio'), ''), 'Application submitted via RightAware registration.'),
+      v_specs,
+      nullif(trim(NEW.raw_user_meta_data->>'fee_note'), ''),
+      coalesce(nullif(trim(NEW.raw_user_meta_data->>'availability'), ''), 'Open to new requests'),
+      'pending', -- HARDCODED: client cannot forge verified status
+      'Registered via RightAware signup pathway',
+      false,
+      0,
+      0,
+      now(),
+      now()
+    )
+    ON CONFLICT (user_id) WHERE user_id IS NOT NULL DO NOTHING
+    RETURNING id INTO v_inserted_prof_id;
 
-      -- Insert specializations child records if any
-      IF array_length(v_specs, 1) > 0 THEN
-        INSERT INTO public.professional_specializations (professional_id, specialization)
-        SELECT v_prof_id, s FROM unnest(v_specs) AS s
-        ON CONFLICT DO NOTHING;
-      END IF;
+    IF v_inserted_prof_id IS NOT NULL AND coalesce(array_length(v_specs, 1), 0) > 0 THEN
+      INSERT INTO public.professional_specializations (professional_id, specialization)
+      SELECT v_inserted_prof_id, s
+        FROM unnest(v_specs) AS s
+      ON CONFLICT (professional_id, specialization) DO NOTHING;
+    END IF;
 
-    EXCEPTION WHEN OTHERS THEN
-      -- Defensive boundary: log error without breaking GoTrue signup transaction
-      RAISE WARNING 'RightAware: professional intake error: %', SQLERRM;
-    END;
-
-  -- PATHWAY B: Organisation Application
+  -- PATHWAY B: Organisation Application (fail-loud; no silent swallow)
   ELSIF v_path = 'organisation' OR v_path = 'organization' THEN
-    BEGIN
-      v_services := ARRAY[]::text[];
-      IF jsonb_typeof(NEW.raw_user_meta_data->'services') = 'array' THEN
-        FOR v_elem IN SELECT jsonb_array_elements_text(NEW.raw_user_meta_data->'services') LOOP
-          IF trim(v_elem) <> '' THEN v_services := array_append(v_services, trim(v_elem)); END IF;
-        END LOOP;
-      END IF;
+    v_services := ARRAY[]::text[];
+    IF jsonb_typeof(NEW.raw_user_meta_data->'services') = 'array' THEN
+      FOR v_elem IN SELECT jsonb_array_elements_text(NEW.raw_user_meta_data->'services') LOOP
+        IF v_elem IS NOT NULL AND trim(v_elem) <> '' THEN
+          v_services := array_append(v_services, trim(v_elem));
+        END IF;
+      END LOOP;
+    END IF;
 
-      v_org_id := 'org-' || encode(gen_random_bytes(6), 'hex');
+    v_org_id := 'org-' || encode(gen_random_bytes(6), 'hex');
 
-      INSERT INTO public.organizations (
-        id, user_id, name, description, services, specialization,
-        location, address, phone, email, website, verification_status,
-        verification_source, source_note, created_at, updated_at
-      ) VALUES (
-        v_org_id,
-        NEW.id,
-        coalesce(nullif(trim(NEW.raw_user_meta_data->>'org_name'), ''), v_name),
-        coalesce(nullif(trim(NEW.raw_user_meta_data->>'description'), ''), 'Organisation application submitted via signup.'),
-        v_services,
-        coalesce(NEW.raw_user_meta_data->>'specialization', 'Civil Society & Legal Aid'),
-        coalesce(NEW.raw_user_meta_data->>'location', 'Lagos'),
-        nullif(trim(NEW.raw_user_meta_data->>'address'), ''),
-        v_phone,
-        NEW.email,
-        nullif(trim(NEW.raw_user_meta_data->>'website'), ''),
-        'pending', -- HARDCODED: client cannot forge verified status
-        nullif(trim(NEW.raw_user_meta_data->>'verification_source'), ''),
-        'Registered via RightAware signup pathway',
-        now(),
-        now()
-      ) ON CONFLICT DO NOTHING;
+    INSERT INTO public.organizations (
+      id, user_id, name, description, services, specialization,
+      location, address, phone, email, website, verification_status,
+      verification_source, source_note, created_at, updated_at
+    ) VALUES (
+      v_org_id,
+      NEW.id,
+      coalesce(nullif(trim(NEW.raw_user_meta_data->>'org_name'), ''), v_name),
+      coalesce(nullif(trim(NEW.raw_user_meta_data->>'description'), ''), 'Organisation application submitted via signup.'),
+      v_services,
+      coalesce(nullif(trim(NEW.raw_user_meta_data->>'specialization'), ''), 'Civil Society & Legal Aid'),
+      coalesce(nullif(trim(NEW.raw_user_meta_data->>'location'), ''), 'Lagos'),
+      nullif(trim(NEW.raw_user_meta_data->>'address'), ''),
+      v_phone,
+      NEW.email,
+      nullif(trim(NEW.raw_user_meta_data->>'website'), ''),
+      'pending', -- HARDCODED: client cannot forge verified status
+      nullif(trim(NEW.raw_user_meta_data->>'verification_source'), ''),
+      'Registered via RightAware signup pathway',
+      now(),
+      now()
+    )
+    ON CONFLICT (id) DO NOTHING
+    RETURNING id INTO v_inserted_org_id;
 
-      -- Add user as owner in organization_members
+    IF v_inserted_org_id IS NOT NULL THEN
       INSERT INTO public.organization_members (org_id, user_id, role)
-      VALUES (v_org_id, NEW.id, 'owner')
-      ON CONFLICT DO NOTHING;
-
-    EXCEPTION WHEN OTHERS THEN
-      RAISE WARNING 'RightAware: organisation intake error: %', SQLERRM;
-    END;
+      VALUES (v_inserted_org_id, NEW.id, 'owner')
+      ON CONFLICT (org_id, user_id) DO NOTHING;
+    END IF;
   END IF;
 
   RETURN NEW;
@@ -287,19 +382,21 @@ CREATE TRIGGER tr_user_signup_intake
   EXECUTE FUNCTION public.tr_handle_user_signup_intake();
 
 -- ============================================================================
--- 4. Seed Row Claiming Trigger (AFTER UPDATE OF email_confirmed_at)
+-- 5. Seed Row Claiming Trigger (AFTER UPDATE OF email_confirmed_at)
 -- ============================================================================
 -- Only runs when email is cryptographically verified (email_confirmed_at IS NOT NULL).
--- Claims pre-existing institutional seed rows safely without allowing impostors.
+-- Claims pre-existing unowned organization seed rows safely without allowing impostors.
+-- NOTE: public.professionals intentionally has NO email column; professional
+-- accounts are always bound via immutable user_id. Do not reference p.email here.
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION public.tr_handle_user_email_confirmed_claim()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions AS $$
 DECLARE
   v_org_id text;
 BEGIN
-  -- 1. Claim pre-existing unowned organization directory records
-  FOR v_org_id IN 
+  -- Claim pre-existing unowned organization directory records
+  FOR v_org_id IN
     SELECT id FROM public.organizations
      WHERE lower(email) = lower(NEW.email)
        AND user_id IS NULL
@@ -314,13 +411,6 @@ BEGIN
     ON CONFLICT (org_id, user_id) DO NOTHING;
   END LOOP;
 
-  -- 2. Claim pre-existing unowned professional directory records if any
-  UPDATE public.professionals
-     SET user_id = NEW.id,
-         updated_at = now()
-   WHERE lower(email) = lower(NEW.email)
-     AND user_id IS NULL;
-
   RETURN NEW;
 END $$;
 
@@ -330,3 +420,131 @@ CREATE TRIGGER tr_user_email_confirmed_claim
   FOR EACH ROW
   WHEN (NEW.email_confirmed_at IS NOT NULL AND OLD.email_confirmed_at IS NULL)
   EXECUTE FUNCTION public.tr_handle_user_email_confirmed_claim();
+
+-- ============================================================================
+-- 6. Locked-Down Professional Resubmission RPC (rejected/unverified -> pending)
+-- ============================================================================
+-- Authenticated users have NO direct table UPDATE policy on public.professionals.
+-- A rejected or unverified applicant re-applies solely through this RPC, which:
+--   1) locks their single row by auth.uid();
+--   2) enforces the state transition (rejected | unverified -> pending only);
+--   3) snapshots the previous state/decision into public.audit_logs;
+--   4) resets verified_at = NULL and replaces professional_specializations.
+-- ============================================================================
+
+CREATE OR REPLACE FUNCTION public.ra_resubmit_professional(
+  p_name text,
+  p_qualification text,
+  p_experience_yrs text,
+  p_location text,
+  p_languages text[],
+  p_bio text,
+  p_consultation_options text[],
+  p_fee_note text,
+  p_availability text,
+  p_photo_path text,
+  p_specs text[]
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_old public.professionals%rowtype;
+  v_langs text[];
+  v_opts text[];
+  v_specs text[];
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'sign in required';
+  END IF;
+
+  IF coalesce(trim(coalesce(p_name, '')), '') = '' THEN
+    RAISE EXCEPTION 'name is required';
+  END IF;
+
+  SELECT * INTO v_old
+    FROM public.professionals
+   WHERE user_id = v_uid
+   FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'no existing professional application found for this account';
+  END IF;
+
+  IF v_old.verification_status = 'verified' THEN
+    RAISE EXCEPTION 'this account already has a verified professional record';
+  END IF;
+
+  IF v_old.verification_status = 'pending' THEN
+    RAISE EXCEPTION 'your professional application is already pending review';
+  END IF;
+
+  IF v_old.verification_status NOT IN ('rejected', 'unverified') THEN
+    RAISE EXCEPTION 'application cannot be resubmitted from status %', v_old.verification_status;
+  END IF;
+
+  -- Preserve prior rejection/decision snapshot for administrator auditability
+  INSERT INTO public.audit_logs (actor, action, entity, entity_id, meta)
+  VALUES (
+    v_uid,
+    'resubmit_application',
+    'professionals',
+    v_old.id,
+    jsonb_build_object(
+      'previous_status', v_old.verification_status,
+      'previous_verified_at', v_old.verified_at,
+      'previous_updated_at', v_old.updated_at,
+      'previous_verification_source', v_old.verification_source,
+      'previous_qualification', v_old.qualification,
+      'previous_location', v_old.location,
+      'previous_bio', v_old.bio
+    )
+  );
+
+  SELECT coalesce(array_agg(trim(x)), ARRAY[]::text[]) INTO v_langs
+    FROM unnest(coalesce(p_languages, '{}'::text[])) AS x
+   WHERE x IS NOT NULL AND trim(x) <> '';
+  IF coalesce(array_length(v_langs, 1), 0) = 0 THEN
+    v_langs := ARRAY['English']::text[];
+  END IF;
+
+  SELECT coalesce(array_agg(trim(x)), ARRAY[]::text[]) INTO v_opts
+    FROM unnest(coalesce(p_consultation_options, '{}'::text[])) AS x
+   WHERE x IS NOT NULL AND trim(x) <> '';
+
+  SELECT coalesce(array_agg(trim(x)), ARRAY[]::text[]) INTO v_specs
+    FROM unnest(coalesce(p_specs, v_opts, '{}'::text[])) AS x
+   WHERE x IS NOT NULL AND trim(x) <> '';
+
+  UPDATE public.professionals
+     SET name                 = trim(p_name),
+         qualification        = coalesce(nullif(trim(p_qualification), ''), 'Legal Practitioner'),
+         experience_yrs       = nullif(trim(p_experience_yrs), ''),
+         location             = coalesce(nullif(trim(p_location), ''), 'Lagos'),
+         languages            = v_langs,
+         bio                  = coalesce(nullif(trim(p_bio), ''), 'Application resubmitted via RightAware registration.'),
+         consultation_options = v_opts,
+         fee_note             = nullif(trim(p_fee_note), ''),
+         availability         = coalesce(nullif(trim(p_availability), ''), 'Open to new requests'),
+         photo_path           = coalesce(nullif(trim(p_photo_path), ''), v_old.photo_path),
+         verification_status  = 'pending',
+         verified_at          = NULL,
+         is_demo              = false,
+         verification_source  = 'Resubmitted by applicant after prior decision',
+         updated_at           = now()
+   WHERE id = v_old.id
+     AND user_id = v_uid;
+
+  DELETE FROM public.professional_specializations
+   WHERE professional_id = v_old.id;
+
+  IF coalesce(array_length(v_specs, 1), 0) > 0 THEN
+    INSERT INTO public.professional_specializations (professional_id, specialization)
+    SELECT v_old.id, s
+      FROM unnest(v_specs) AS s
+    ON CONFLICT (professional_id, specialization) DO NOTHING;
+  END IF;
+
+  RETURN (SELECT to_jsonb(p) FROM public.professionals p WHERE p.id = v_old.id);
+END $$;
+
+REVOKE ALL ON FUNCTION public.ra_resubmit_professional(text,text,text,text,text[],text,text[],text,text,text,text[]) FROM public, anon;
+GRANT EXECUTE ON FUNCTION public.ra_resubmit_professional(text,text,text,text,text[],text,text[],text,text,text,text[]) TO authenticated;

@@ -1340,9 +1340,10 @@
         }
 
         var res = await supa.client
-          .from('organizations')
-          .select('name, phone, state, category')
-          .eq('state', stateFilter)
+          .from('organization_contacts')
+          .select('label, channel, value, state')
+          .eq('verified', true)
+          .ilike('state', '%' + stateFilter + '%')
           .limit(3)
           .abortSignal(controller.signal);
 
@@ -1352,9 +1353,10 @@
         if(res.error) throw res.error;
 
         if(res.data && res.data.length > 0 && listEl) {
-          res.data.forEach(function(org){
-            if(org.name && org.phone) {
-              listEl.appendChild(createContactItem(org.name, org.phone, true, emergencyMsg));
+          res.data.forEach(function(contact){
+            var isPhoneChannel = !contact.channel || /phone|tel|hotline|call/i.test(contact.channel);
+            if(contact.label && contact.value && isPhoneChannel) {
+              listEl.appendChild(createContactItem(contact.label, contact.value, true, emergencyMsg));
             }
           });
           if(statusEl) statusEl.textContent = 'Verified local partners loaded.';

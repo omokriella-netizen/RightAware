@@ -1,4 +1,4 @@
-/* RightAware service worker (v12): offline-first public content + privacy rules.
+/* RightAware service worker (v15): offline-first public content + privacy rules.
    CACHING POLICY (privacy):
    - Only same-origin GET requests for PUBLIC pages/assets are cached.
    - Never cached: authenticated/API traffic (Authorization header, /api/*),
@@ -8,7 +8,10 @@
    - localStorage data (sessions, saved items) is NEVER touched from here.
    - Cached legal content may be out of date; offline.html says so.
    Registers only on http(s) — skipped on file:// (see app.js). */
-/* v12: rights protection agency directory build — purge stale precaches of the
+/* v15: purge db6-era js/auth.js + js/db.js from device caches. db7 retires the
+        ra_pending_apps / flushPendingApplication secondary writer in favor of
+        single-owner DB trigger intake + ra_resubmit_professional RPC.
+     v12: rights protection agency directory build — purge stale precaches of the
        files changed together: content/organizations.js (36-organisation
        dataset, ranking + shared card/contact renderers), data.js (organisation
        entries added to the search index), search.html (shared organisation
@@ -69,10 +72,10 @@
    supplied logo in headers/footers, Right of the Day (client-injected).
    v4: cleanUrls (Vercel 308s) must stay OFF - a 308 makes addAll/fetch store a
    redirected response, and answering a navigation with it fails with net::ERR_FAILED. */
-const CACHE = "rightaware-v14";
+const CACHE = "rightaware-v16";
 const CORE = [
   "./", "./index.html", "./rights.html", "./laws.html", "./videos.html",
-  "./organizations.html", "./resources.html", "./help.html", "./about.html",
+  "./organizations.html", "./partners.html", "./resources.html", "./help.html", "./about.html",
   "./contact.html", "./search.html",
   "./rights/topic.html", "./rights/arrest-rights.html",
   "./styles.css", "./app.js", "./data.js",
@@ -80,7 +83,7 @@ const CORE = [
   "./js/turnstile.js",
   "./js/i18n.js", "./content/i18n.js",
   "./content/rights.js", "./content/laws.js", "./content/videos.js",
-  "./content/organizations.js", "./content/professionals.js",
+  "./content/partners.js", "./content/organizations.js", "./content/professionals.js",
   "./offline.html"
 ];
 const PRIVATE = ["/account.html", "/admin.html", "/login.html", "/signup.html",
