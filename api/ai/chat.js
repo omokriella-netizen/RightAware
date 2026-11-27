@@ -18,6 +18,8 @@
  * Never place the API key in this file or frontend JavaScript.
  */
 
+const fs = require("fs");
+const path = require("path");
 const crypto = require("crypto");
 
 const DISCLAIMER =
@@ -25,6 +27,7 @@ const DISCLAIMER =
 
 /* =========================================================
    PROVIDER & MODEL RESOLUTION
+   - Honors process.env.AI_MODEL as Single Source of Truth
    - Supports Google Gemini (OpenAI-compatible & direct)
    - Supports OpenAI (default)
    - Auto-normalizes trailing /openai or /v1 endpoints
@@ -39,24 +42,8 @@ function resolveAiConfig(apiKey) {
   const isGeminiModel = envModel.toLowerCase().startsWith("gemini");
   const isGemini = isGeminiKey || isGeminiModel;
 
-  // Resolve active model (Google Gemini latest active model is gemini-3.8-flash)
-  let model = envModel;
-  if (!model) {
-    model = isGemini ? "gemini-3.8-flash" : "gpt-4o-mini";
-  } else if (isGemini) {
-    const lower = model.toLowerCase();
-    if (
-      lower === "gemini-1.5-flash" ||
-      lower === "gemini-1.5-pro" ||
-      lower === "gemini-2.0-flash" ||
-      lower === "gemini-2.5-flash" ||
-      lower === "gemini-2.5-pro" ||
-      lower === "gemini-1.0-pro" ||
-      lower === "gemini-3.7-flash"
-    ) {
-      model = "gemini-3.8-flash";
-    }
-  }
+  // Honor process.env.AI_MODEL without silent mutation; default to verified active model when unset
+  const model = envModel || (isGemini ? "gemini-3.5-flash-lite" : "gpt-4o-mini");
 
   // Resolve API URL
   let apiUrl = envBaseUrl;
@@ -93,41 +80,26 @@ function getCandidateModels(primaryModel, isGemini) {
   }
 
   // Gemini candidate priority cascade:
-  // 1. primaryModel (e.g. gemini-3.8-flash)
-  // 2. gemini-3.5-flash-lite (Google designated high-throughput low-latency model)
-  // 3. gemini-3.1-flash-lite (high-availability backup)
-  // 4. gemini-3.8-flash (if not primary)
+  // Unconditionally respects primaryModel at index 0, followed by high-availability fallbacks
   const rawList = [
     primaryModel,
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
-    "gemini-3.8-flash"
+    "gemini-2.5-flash",
+    "gemini-2.0-flash"
   ];
 
-  // Filter out duplicates and retired/deprecated models (1.0, 1.5, 2.0, 2.5, 3.7)
   const unique = [];
   const seen = new Set();
   for (const m of rawList) {
     if (!m) continue;
-    const lower = m.toLowerCase();
-    if (
-      lower.includes("1.0") ||
-      lower.includes("1.5") ||
-      lower.includes("2.0") ||
-      lower.includes("2.5") ||
-      lower.includes("3.7")
-    ) {
-      continue;
-    }
     if (!seen.has(m)) {
       seen.add(m);
       unique.push(m);
     }
   }
 
-  // Circuit Breaker Sorting:
-  // If a model is currently in cooldown (e.g. returned 503 high demand recently),
-  // route new requests immediately to healthy models first to avoid stalls.
+  // Circuit Breaker Sorting (warm instance optimization):
   const now = Date.now();
   const healthy = unique.filter(m => (modelCooldowns.get(m) || 0) < now);
   const degraded = unique.filter(m => (modelCooldowns.get(m) || 0) >= now);
@@ -137,7 +109,9 @@ function getCandidateModels(primaryModel, isGemini) {
 
 const MAX_MESSAGE_LENGTH = 2000;
 const MAX_PAGE_CONTEXT_LENGTH = 3000;
-const MAX_DEFAULT_OUTPUT_TOKENS = 500;
+const MAX_DEFAULT_OUTPUT_TOKENS = 600;
+const TOTAL_REQUEST_BUDGET_MS = 8500; // Hard 8.5s total budget under Vercel 10s limit
+const PRIMARY_ATTEMPT_MAX_MS = 4500;  // Cap candidate #1 at 4.5s so candidate #2 gets >=4.0s
 
 /* =========================================================
    PLATFORM GROUNDING & CIVIC IDENTITY
@@ -152,6 +126,7 @@ const PLATFORM_INFO = {
     { title: "28 Rights Topics", url: "rights.html", desc: "Plain-language guides covering fundamental rights in Chapter IV 1999 Constitution (police stops, bail, fair hearing, tenancy, consumer protection, freedom of expression, etc.)." },
     { title: "Laws & Statutes Library", url: "laws.html", desc: "Searchable authentic Nigerian statutes, gazettes, and acts (Constitution 1999, Electoral Act 2022, ACJA 2015, Cybercrime Act, Marriage Act, etc.)." },
     { title: "Organizations Directory", url: "organizations.html", desc: "Verified directory of public complaint commissions, human rights desks, and statutory ombudsmen." },
+    { title: "Strategic Partners", url: "partners.html", desc: "Official humanitarian NGO (DRAVSI) and LegalTech infrastructure partners (LegalTech Innovators Ltd / LTI) collaborating with RightAware." },
     { title: "Legal Professionals", url: "lawyers.html", desc: "Verified directory of accredited legal practitioners and university legal aid clinics." },
     { title: "Emergency Console & Helplines", url: "help.html", desc: "Fast access to Police CRU (0805 700 0001), National Emergency (112), Legal Aid Council, and NHRC." },
     { title: "Printable Checklists", url: "printables.html", desc: "Pocket-sized offline legal handbooks and emergency guides for low-connectivity environments." },
@@ -422,16 +397,18 @@ OPERATIONAL MODE: STATUTORY EXPLANATION & LEGAL PEDAGOGY
 `;
 }
 
-function getOutputTokenLimit(intent) {
+function getOutputTokenLimit(intent, lang) {
+  const l = (lang || "en").toLowerCase();
+  const isMultilingual = l === "yo" || l === "ig" || l === "ha" || l === "pcm";
   switch (intent) {
     case "INTENT_PLATFORM_INQUIRY":
-      return 350;
+      return isMultilingual ? 800 : 450;
     case "INTENT_EXPLAIN_LAW":
-      return 500;
+      return isMultilingual ? 1200 : 650;
     case "INTENT_PRACTICAL_GUIDANCE":
-      return 500;
+      return isMultilingual ? 1200 : 650;
     default:
-      return MAX_DEFAULT_OUTPUT_TOKENS;
+      return isMultilingual ? 1200 : MAX_DEFAULT_OUTPUT_TOKENS;
   }
 }
 
@@ -557,6 +534,13 @@ function extractResponseText(data) {
 
 let KB = null;
 
+function stripDiacritics(str) {
+  return String(str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
 function loadKnowledgeBase() {
   if (KB) {
     return KB;
@@ -575,20 +559,68 @@ function loadKnowledgeBase() {
 
     require("../../content/rights.js");
     require("../../content/laws.js");
+    require("../../content/partners.js");
     require("../../content/organizations.js");
 
+    const localizedGuides = {};
+    const guideLangs = ["yo", "ig", "ha", "pcm"];
+    for (const gl of guideLangs) {
+      try {
+        const gPath = path.join(__dirname, "../../i18n/guides", gl + ".json");
+        if (fs.existsSync(gPath)) {
+          localizedGuides[gl] = JSON.parse(fs.readFileSync(gPath, "utf8"));
+        }
+      } catch (_) {}
+    }
+
+    const rawRights = Array.isArray(global.window.RA_RIGHTS_DETAIL)
+      ? global.window.RA_RIGHTS_DETAIL
+      : [];
+
+    // Enrich each right item with pre-computed multilingual & NFD-unaccented corpus text for zero-latency cross-lingual RAG
+    for (const r of rawRights) {
+      if (!r || !r.id) continue;
+      const chunks = [
+        r.id,
+        r.title,
+        r.summary,
+        r.description,
+        r.keywords,
+        r.category,
+        r.legalBasis && r.legalBasis.text
+      ];
+      for (const gl of guideLangs) {
+        const lg = localizedGuides[gl] && localizedGuides[gl][r.id];
+        if (lg) {
+          chunks.push(
+            lg.title,
+            lg.summary,
+            Array.isArray(lg.explanation) ? lg.explanation.join(" ") : "",
+            Array.isArray(lg.meaning) ? lg.meaning.join(" ") : "",
+            Array.isArray(lg.canDo) ? lg.canDo.join(" ") : ""
+          );
+        }
+      }
+      const combined = chunks.filter(Boolean).join(" ").toLowerCase();
+      r.__searchCorpus = combined + " " + stripDiacritics(combined);
+    }
+
     KB = {
-      rights: Array.isArray(global.window.RA_RIGHTS_DETAIL)
-        ? global.window.RA_RIGHTS_DETAIL
-        : [],
+      rights: rawRights,
 
       laws: Array.isArray(global.window.RA_LAWS)
         ? global.window.RA_LAWS
         : [],
 
+      partners: Array.isArray(global.window.RA_PARTNERS)
+        ? global.window.RA_PARTNERS
+        : [],
+
       orgs: Array.isArray(global.window.RA_ORGANIZATIONS)
         ? global.window.RA_ORGANIZATIONS
-        : []
+        : [],
+
+      localizedGuides: localizedGuides
     };
 
     return KB;
@@ -608,7 +640,9 @@ function loadKnowledgeBase() {
     KB = {
       rights: [],
       laws: [],
-      orgs: []
+      partners: [],
+      orgs: [],
+      localizedGuides: {}
     };
 
     return KB;
@@ -617,16 +651,19 @@ function loadKnowledgeBase() {
 
 
 /* =========================================================
-   TEXT HELPERS
+   TEXT HELPERS (UNICODE & DIACRITIC-AGNOSTIC)
    ========================================================= */
 
 function words(text) {
-  return String(text || "")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
+  const raw = String(text || "").toLowerCase();
+  const clean = stripDiacritics(raw);
+  const combined = raw + " " + clean;
+  const tokens = combined
+    .split(/[^\p{L}\p{N}]+/u)
     .filter(function (word) {
       return word.length >= 3;
     });
+  return [...new Set(tokens)];
 }
 
 
@@ -691,7 +728,7 @@ function expandPidgin(message) {
    ========================================================= */
 
 function scoreItem(queryWords, item) {
-  const text = [
+  const text = item.__searchCorpus || [
     item.id,
     item.title,
     item.summary,
@@ -767,8 +804,11 @@ function findKnowledge(message) {
   let preferredIds = [];
 
 
+  const topRightIds = rights.map(function (r) { return r.id; });
+
   /* POLICE / ARREST / DETENTION */
   if (
+    topRightIds.includes("police") ||
     containsAny(expandedMessage, [
       "police",
       "arrest",
@@ -793,6 +833,7 @@ function findKnowledge(message) {
 
   /* CHILDREN */
   else if (
+    topRightIds.includes("children") ||
     containsAny(expandedMessage, [
       "child",
       "children",
@@ -810,6 +851,7 @@ function findKnowledge(message) {
 
   /* ELECTIONS */
   else if (
+    topRightIds.includes("civic") ||
     containsAny(expandedMessage, [
       "election",
       "electoral",
@@ -831,6 +873,7 @@ function findKnowledge(message) {
 
   /* TENANCY */
   else if (
+    topRightIds.includes("tenancy") ||
     containsAny(expandedMessage, [
       "rent",
       "tenant",
@@ -850,6 +893,7 @@ function findKnowledge(message) {
 
   /* EMPLOYMENT */
   else if (
+    topRightIds.includes("employment") ||
     containsAny(expandedMessage, [
       "salary",
       "wages",
@@ -941,10 +985,27 @@ function findKnowledge(message) {
   }
 
 
+  let partners = [];
+
+  try {
+    const partnerSource = Array.isArray(kb.partners) ? kb.partners : [];
+    const ql = String(expandedMessage || "").toLowerCase();
+    const asksPartners = /\b(partner|partners|partnership|dravsi|lti|legaltech\s*innovators)\b/.test(ql);
+    partners = partnerSource.filter(function (p) {
+      if (!p) return false;
+      if (asksPartners) return true;
+      const hay = [p.name, p.acronym, p.category, p.registration, p.motto, p.mission, p.summary].filter(Boolean).join(" ").toLowerCase();
+      return queryWords.some(function (w) { return w.length >= 3 && hay.indexOf(w) > -1; });
+    });
+  } catch (_) {
+    partners = [];
+  }
+
   return {
     rights: rights,
     laws: laws,
-    orgs: orgs
+    orgs: orgs,
+    partners: partners
   };
 }
 
@@ -960,7 +1021,22 @@ function makeContext(message, intent) {
       rights: [],
       laws: [],
       orgs: [],
-      note: "Answer using the RightAware platform details provided. Direct the citizen to the relevant platform sections and pages."
+      partners: (loadKnowledgeBase().partners || []).map(function (p) {
+        return {
+          id: p.id,
+          name: p.name,
+          acronym: p.acronym || null,
+          category: p.category,
+          registration: p.registration || null,
+          motto: p.motto || null,
+          mission: p.mission,
+          email: p.email || null,
+          phone: p.phone || null,
+          website: p.website || null,
+          location: p.location || null
+        };
+      }),
+      note: "Answer using the RightAware platform and partner details provided. Direct the citizen to the relevant platform sections and pages."
     };
   }
 
@@ -1061,12 +1137,34 @@ function makeContext(message, intent) {
     });
 
 
+  const partners =
+    (found.partners || []).map(function (p) {
+      return {
+        id: p.id,
+        name: p.name,
+        acronym: p.acronym || null,
+        category: p.category,
+        registration: p.registration || null,
+        motto: p.motto || null,
+        mission: p.mission,
+        summary: p.summary,
+        email: p.email || null,
+        phone: p.phone || null,
+        website: p.website || null,
+        location: p.location || null,
+        offices: Array.isArray(p.offices) ? p.offices : []
+      };
+    });
+
+
   return {
     rights: rights,
 
     laws: laws,
 
     orgs: orgs,
+
+    partners: partners,
 
     note:
       "Only use details supplied here. " +
@@ -1094,6 +1192,7 @@ function buildLinks(verifiedContext, intent) {
         { t: "RightAware: 28 Civic Rights Topics", u: "rights.html" },
         { t: "RightAware: Laws & Statutes Library", u: "laws.html" },
         { t: "RightAware: Organizations Directory", u: "organizations.html" },
+        { t: "RightAware: Strategic Partners", u: "partners.html" },
         { t: "RightAware: Legal Professionals", u: "lawyers.html" },
         { t: "RightAware: Emergency Helplines", u: "help.html" },
         { t: "RightAware: Printable Guides", u: "printables.html" }
@@ -1108,6 +1207,17 @@ function buildLinks(verifiedContext, intent) {
    * the user can open (contacts, hours, source) is the most useful
    * link. Dedup and the slice(0, 6) cap below are unchanged.
    */
+  for (
+    const p of verifiedContext.partners || []
+  ) {
+    if (p && p.id) {
+      links.push({
+        t: "RightAware Partner: " + (p.name || p.id),
+        u: "partners.html#partner-" + encodeURIComponent(p.id)
+      });
+    }
+  }
+
   for (
     const o of verifiedContext.orgs || []
   ) {
@@ -1613,8 +1723,9 @@ module.exports = async function (req, res) {
      DYNAMIC SYSTEM PROMPT & TOKEN BUDGET BY INTENT
      --------------------------------------------------------- */
 
+  const requestDeadline = Date.now() + TOTAL_REQUEST_BUDGET_MS;
   const systemPrompt = buildSystemPrompt(intent, lang);
-  const maxOutputTokens = getOutputTokenLimit(intent);
+  const maxOutputTokens = getOutputTokenLimit(intent, lang);
 
   /* ---------------------------------------------------------
      OPTIONAL PAGE CONTEXT & CONVERSATIONAL HISTORY
@@ -1633,8 +1744,14 @@ module.exports = async function (req, res) {
   const conversationHistory = buildHistoryBlock(body.history, intent);
 
   /* ---------------------------------------------------------
-     RETRIEVE RIGHTAWARE CONTEXT
+     RETRIEVE RIGHTAWARE CONTEXT (DUAL-TIER MULTILINGUAL RAG)
+     Tier 1: Zero-latency NFD diacritic-agnostic corpus match
+     Tier 2: Lightweight LLM query reformulation if non-English
+             query has zero/low lexical match (<600ms budget)
      --------------------------------------------------------- */
+
+  const { model, apiUrl, isGemini } = resolveAiConfig(apiKey);
+  const candidateModels = getCandidateModels(model, isGemini);
 
   let verifiedContext = {
     rights: [],
@@ -1645,6 +1762,57 @@ module.exports = async function (req, res) {
   try {
     verifiedContext =
       makeContext(message, intent);
+
+    // Tier 2 Pre-Flight Reformulation for low-confidence indigenous queries
+    if (
+      intent !== "INTENT_PLATFORM_INQUIRY" &&
+      lang !== "en" &&
+      (!verifiedContext.rights || verifiedContext.rights.length === 0) &&
+      (requestDeadline - Date.now() > 5000)
+    ) {
+      const preflightCtrl = new AbortController();
+      const preflightTimer = setTimeout(() => preflightCtrl.abort(), 1200);
+      try {
+        const preflightModel = candidateModels[0] || model;
+        const preflightPayload = apiUrl.includes("/responses")
+          ? {
+              model: preflightModel,
+              instructions: "Translate the user's Nigerian legal query into a concise 6-word English legal search query (e.g. 'police warrantless phone search arrest bail', 'landlord illegal eviction lockout notice'). Return ONLY the English search keywords.",
+              input: message,
+              max_output_tokens: 30
+            }
+          : {
+              model: preflightModel,
+              messages: [
+                { role: "system", content: "Translate the user's Nigerian legal query into a concise 6-word English legal search query (e.g. 'police warrantless phone search arrest bail', 'landlord illegal eviction lockout notice'). Return ONLY the English search keywords." },
+                { role: "user", content: message }
+              ],
+              max_tokens: 30
+            };
+
+        const pfRes = await fetch(apiUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + apiKey,
+            "User-Agent": "RightAware-AI/1.0"
+          },
+          body: JSON.stringify(preflightPayload),
+          signal: preflightCtrl.signal
+        });
+        if (pfRes.ok) {
+          const pfData = await pfRes.json();
+          const reformulated = extractResponseText(pfData);
+          if (reformulated) {
+            verifiedContext = makeContext(message + " " + reformulated, intent);
+          }
+        }
+      } catch (_) {
+        // Non-fatal: proceed immediately with Tier 1 context
+      } finally {
+        clearTimeout(preflightTimer);
+      }
+    }
   }
 
   catch (error) {
@@ -1675,13 +1843,11 @@ module.exports = async function (req, res) {
 
 
   /* ---------------------------------------------------------
-     AI PROVIDER REQUEST WITH MULTI-TIER RESILIENCE CASCADE
+     AI PROVIDER REQUEST WITH DEADLINE-BOUNDED RESILIENCE CASCADE
+     - Enforces total request deadline (8.5s) under Vercel 10s limit
+     - Caps candidate #1 at 4.5s so candidate #2 retains >=4.0s
      --------------------------------------------------------- */
 
-  const { model, apiUrl, isGemini } = resolveAiConfig(apiKey);
-  const candidateModels = getCandidateModels(model, isGemini);
-
-  const PER_MODEL_TIMEOUT_MS = 10000; // 10s per-model attempt budget
   let lastResponse = null;
   let lastProviderText = "";
   let lastProviderData = null;
@@ -1690,10 +1856,20 @@ module.exports = async function (req, res) {
 
   try {
     for (let i = 0; i < candidateModels.length; i++) {
+      const remainingBudgetMs = requestDeadline - Date.now();
+      if (remainingBudgetMs < 800) {
+        console.warn(`[RA_AI_DEADLINE] Remaining budget ${remainingBudgetMs}ms insufficient for another attempt; stopping cascade.`);
+        break;
+      }
+
       const candidate = candidateModels[i];
       const isLast = i === candidateModels.length - 1;
+      const attemptTimeoutMs = (i === 0 && candidateModels.length > 1)
+        ? Math.min(PRIMARY_ATTEMPT_MAX_MS, remainingBudgetMs)
+        : remainingBudgetMs;
+
       const controller = new AbortController();
-      const timerId = setTimeout(() => controller.abort(), PER_MODEL_TIMEOUT_MS);
+      const timerId = setTimeout(() => controller.abort(), attemptTimeoutMs);
 
       try {
         const payload = apiUrl.includes("/responses")
@@ -1759,7 +1935,7 @@ module.exports = async function (req, res) {
       } catch (fetchErr) {
         const isTimeout = fetchErr.name === "AbortError";
         modelCooldowns.set(candidate, Date.now() + MODEL_COOLDOWN_MS);
-        console.warn(`[RA_AI_EXCEPTION] Candidate "${candidate}" ${isTimeout ? "timed out after " + PER_MODEL_TIMEOUT_MS + "ms" : "network error: " + fetchErr.message}. ${isLast ? "No more candidates." : "Cascading to next candidate..."}`);
+        console.warn(`[RA_AI_EXCEPTION] Candidate "${candidate}" ${isTimeout ? "timed out after " + attemptTimeoutMs + "ms" : "network error: " + fetchErr.message}. ${isLast ? "No more candidates." : "Cascading to next candidate..."}`);
         if (!isLast) continue;
       } finally {
         clearTimeout(timerId);

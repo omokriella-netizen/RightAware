@@ -2584,6 +2584,55 @@ window.RA_I18N = {
     "yo": "Ọlọ́pàá dá ọ dúró tàbí ìléwọ́lù? Àwọn òfin 3 láti tọ́ka sí lẹ́sẹ̀kẹsẹ̀ ↓",
     "ig": "Ndị uwe ojii kwụsịrị gị ka ọ bụ mkpọchi? Iwu 3 ị ga-akpọpụta ngwa ngwa ↓",
     "ha": "'Yan sanda sun tsayar da kai ko kullewa? Dokoki 3 da za a ambata nan take ↓"
+  },
+  "ai.fullprompt.p1": {
+    "en": "Police stopped someone I know at a checkpoint or arrested them. What are their constitutional rights regarding search, interrogation, and free bail?",
+    "pcm": "Police stop person wey I sabi for checkpoint or arrest am. Wetin be im constitutional rights for search, questioning, and free bail?",
+    "yo": "Ọlọ́pàá dá ẹnìkan tí mo mọ̀ dúró ní ojú pópó tàbí wọ́n mú un. Kí ni àwọn ẹ̀tọ́ rẹ̀ lábẹ́ òfin ìpìlẹ̀ nípa ìyẹ̀wò, ìfọ̀rọ̀wánilẹ́nuwò, àti béèlì ọ̀fẹ́?",
+    "ig": "Ndị uwe ojii kwụsịrị onye m maara na checkpoint ma ọ bụ jide ya. Gịnị bụ ikike iwu ha gbasara nnyocha, ajụjụ ọnụ, na mgbapụta n'efu?",
+    "ha": "'Yan sanda sun tsayar da wanda na sani a shingen bincike ko sun kama shi. Menene haƙƙoƙinsu na tsarin mulki game da bincike, tambayoyi, da beli kyauta?"
+  },
+  "ai.fullprompt.p2": {
+    "en": "My landlord locked me out of my apartment or threatened immediate eviction without court notice. What are my legal protections?",
+    "pcm": "My landlord lock me comot for my house or threaten to pursue me sharp sharp without court notice. Wetin be my legal protection?",
+    "yo": "Onílé mi ti ilẹ̀kùn mọ́ mi síta tàbí ó halẹ̀ láti lé mi jáde lẹ́sẹ̀kẹsẹ̀ láìsí ìwé ìkìlọ̀ ilé-ẹjọ́. Kí ni àwọn àbò òfin tí mo ní?",
+    "ig": "Onye nwe ụlọ m kpọchiri m n'èzí ụlọ m ma ọ bụ yie egwu ịchụpụ m ozugbo na-enweghị akwụkwọ ọkwa ụlọ ikpe. Gịnị bụ nchebe iwu m?",
+    "ha": "Mai gidana ya kulle ni a waje daga gidana ko kuma ya yi barazanar korata nan take ba tare da takardar sanarwar kotu ba. Menene kariyar doka ta?"
+  },
+  "ai.fullprompt.p3": {
+    "en": "My employer has refused to pay my earned salary for months. What legal steps can I take under the Nigerian Labour Act?",
+    "pcm": "My oga for work refuse to pay my salary wey I work for since months. Wetin be the legal steps wey I fit take under Nigerian Labour Act?",
+    "yo": "Agbanisíṣẹ́ mi ti kọ̀ láti san owó oṣù tí mo ṣiṣẹ́ fún láti oṣù mélòó kan. Àwọn ìgbésẹ̀ òfin wo ni mo lè gbé lábẹ́ Òfin Òṣìṣẹ́ Nàìjíríà?",
+    "ig": "Onye were m n'ọrụ ajụla ịkwụ ụgwọ ọnwa m rụrụ ọrụ maka ọtụtụ ọnwa. Kedu usoro iwu m nwere ike isi were n'okpuru Iwu Ọrụ Naịjirịa?",
+    "ha": "Ma'aikacina ya ƙi biyan albashin da na yi aiki a kai na tsawon watanni. Waɗanne matakai na shari'a zan iya ɗauka a ƙarƙashin Dokar Kwadago ta Najeriya?"
+  },
+  "ai.fullprompt.p4": {
+    "en": "I was scammed by a fake online vendor or fraudster. How do I initiate a CBN bank freeze and report to cybercrime authorities?",
+    "pcm": "Fake online vendor or scammer collect my money. How I go take start CBN bank freeze and report give cybercrime police?",
+    "yo": "Olùtajà ayédèrú lórí ayélujára tàbí gbájúẹ̀ kan lu mí ní jìbìtì. Báwo ni mo ṣe lè bẹ̀rẹ̀ ìdádúró àkántì banki CBN kí n sì fi tó àwọn agbófinró cybercrime létí?",
+    "ig": "Onye na-ere ahịa adịgboroja n'ịntanetị ma ọ bụ onye wayọ ghọgburu m. Kedu ka m ga-esi malite iwu CBN ịkpọchi akaụntụ ụlọ akụ ma kọọrọ ndị ọrụ cybercrime?",
+    "ha": "Wani mai siyarwa na bogi a yanar gizo ko ɗan damfara ya damfare ni. Ta yaya zan fara daskarar da asusun banki na CBN kuma in kai rahoto ga hukumomin laifukan yanar gizo?"
+  },
+  "ai.chip.prompt1": {
+    "en": "Can police search my phone without a warrant?",
+    "pcm": "Police fit search my phone without court warrant?",
+    "yo": "Ṣé ọlọ́pàá lè yẹ fóònù mi wò láìsí ìwé-àṣẹ ilé-ẹjọ́?",
+    "ig": "Ndị uwe ojii nwere ike inyocha ekwentị m na-enweghị akwụkwọ ikike ụlọ ikpe?",
+    "ha": "Shin 'yan sanda za su iya bincika wayata ba tare da sammacin kotu ba?"
+  },
+  "ai.chip.prompt2": {
+    "en": "My landlord locked my apartment without notice.",
+    "pcm": "My landlord lock my house door without notice.",
+    "yo": "Onílé mi ti ilẹ̀kùn ilé mi pa láìsí ìwé ìkìlọ̀.",
+    "ig": "Onye nwe ụlọ m kpọchiri ụlọ m na-enweghị ọkwa.",
+    "ha": "Mai gidana ya kulle min ɗakina ba tare da sanarwa ba."
+  },
+  "ai.chip.prompt3": {
+    "en": "My boss has refused to pay my salary.",
+    "pcm": "My boss refuse to pay my salary.",
+    "yo": "Ọ̀gá ilé-iṣẹ́ mi kọ̀ láti san owó oṣù mi.",
+    "ig": "Onye isi ọrụ m ajụla ịkwụ m ụgwọ ọnwa m.",
+    "ha": "Maigidana a wurin aiki ya ƙi biyana albashina."
   }
 }
 };

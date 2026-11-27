@@ -299,22 +299,26 @@
           <!-- Suggestion Prompt Rows -->
           <div class="ra-gemini-prompts-list">
             <button type="button" class="ra-gemini-prompt-row"
+              data-prompt-key="ai.fullprompt.p1"
               data-p="Police stopped someone I know at a checkpoint or arrested them. What are their constitutional rights regarding search, interrogation, and free bail?">
               <span class="ra-gemini-prompt-icon" aria-hidden="true">🚔</span>
               <span class="ra-gemini-prompt-text">Police checkpoint search, phone checks, &amp; free bail rights</span>
             </button>
             <button type="button" class="ra-gemini-prompt-row"
+              data-prompt-key="ai.fullprompt.p2"
               data-p="My landlord locked me out of my apartment or threatened immediate eviction without court notice. What are my legal protections?">
               <span class="ra-gemini-prompt-icon" aria-hidden="true">🏠</span>
               <span class="ra-gemini-prompt-text">Protect against illegal landlord lockout &amp; eviction without
                 notice</span>
             </button>
             <button type="button" class="ra-gemini-prompt-row"
+              data-prompt-key="ai.fullprompt.p3"
               data-p="My employer has refused to pay my earned salary for months. What legal steps can I take under the Nigerian Labour Act?">
               <span class="ra-gemini-prompt-icon" aria-hidden="true">💼</span>
               <span class="ra-gemini-prompt-text">Recover unpaid salary arrears under Nigerian Labour Act</span>
             </button>
             <button type="button" class="ra-gemini-prompt-row"
+              data-prompt-key="ai.fullprompt.p4"
               data-p="I was scammed by a fake online vendor or fraudster. How do I initiate a CBN bank freeze and report to cybercrime authorities?">
               <span class="ra-gemini-prompt-icon" aria-hidden="true">📱</span>
               <span class="ra-gemini-prompt-text">Report fake online vendor scam &amp; initiate CBN bank freeze</span>
@@ -347,9 +351,8 @@
   <script src="data.js"></script>
   <script src="content/rights.js"></script>
   <script src="js/config.js"></script>
-  <script src="js/auth.js?v=db6"></script>
+  <script src="js/auth.js?v=db7"></script>
   <script src="js/ai-renderer.js"></script>
-  <script src="js/ai.js"></script>
   <script>
     window.__raAiFatal = null;
     window.__raAiFetchFailed = false;
@@ -926,7 +929,6 @@
         if (chatComposerWrap) chatComposerWrap.style.display = "block";
 
         messages.forEach(function (m) {
-          addMsg(m.role, m.text, m.links, m.sourceLabel || (m.role === "assistant" ? "RightAware AI" : ""), false, m.timestamp);
           addMsg(m.role, m.text, m.links, m.sourceLabel || (m.role === "assistant" ? "RightAware AI" : ""), false, m.timestamp, m);
         });
         box.scrollTop = box.scrollHeight;
@@ -1244,10 +1246,27 @@
         });
       }
 
+      function resolveLocalizedPrompt(btn, fallbackAttr) {
+        if (!btn) return "";
+        var key = btn.getAttribute("data-prompt-key");
+        if (key) {
+          if (window.RA_I18N_API && typeof window.RA_I18N_API.t === "function") {
+            var translated = window.RA_I18N_API.t(key);
+            if (translated) return translated;
+          }
+          var activeLang = resolveActiveTTSLanguage();
+          var dict = window.RA_I18N && window.RA_I18N.strings;
+          if (dict && dict[key] && dict[key][activeLang]) {
+            return dict[key][activeLang];
+          }
+        }
+        return btn.getAttribute(fallbackAttr) || "";
+      }
+
       // Gemini suggestion prompt rows click handlers
       document.querySelectorAll(".ra-gemini-prompt-row[data-p]").forEach(function (b) {
         b.addEventListener("click", function () {
-          var promptText = b.dataset.p;
+          var promptText = resolveLocalizedPrompt(b, "data-p");
           if (heroInput) heroInput.value = promptText;
           if (input) input.value = promptText;
           handleSend(promptText);

@@ -263,10 +263,10 @@
         </div>
         <span class="ra-bento-action">Search Laws Archive →</span>
       </a>
-      <!-- Card 3: 36 Statutory Desks -->
+      <!-- Card 3: 37 Statutory Desks -->
       <a href="organizations.html" class="ra-bento-item">
         <div class="ra-bento-top">
-          <span class="ra-bento-badge">36 Agencies</span>
+          <span class="ra-bento-badge">37 Agencies</span>
           <span class="ra-bento-icon">
             <svg class="ra-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>
           </span>
@@ -323,6 +323,7 @@
       <a href="help.html#report">Report an Incident</a>
       <a href="resources.html#faqs">Civic FAQs</a>
       <a href="about.html">About Our Mission</a>
+      <a href="partners.html">Strategic Partners</a>
       <a href="contact.html">Contact Civic Desk</a>
     </div>
     <div>
@@ -356,7 +357,7 @@
 <script src="content/rights.js"></script>
 <script src="content/laws.js"></script>
 <script src="js/config.js"></script>
-<script src="js/auth.js?v=db6"></script>
+<script src="js/auth.js?v=db7"></script>
 <script src="js/ai-renderer.js"></script>
 <script src="js/ai.js"></script>
 <script src="js/chat-state.js"></script>
@@ -750,9 +751,9 @@
   </div>
 
   <div class="ra-ai-chips" id="raAiChips">
-    <button type="button" class="ra-ai-chip" data-prompt="Can police search my phone without a warrant?">Police search phone</button>
-    <button type="button" class="ra-ai-chip" data-prompt="My landlord locked my apartment without notice.">Landlord lockout</button>
-    <button type="button" class="ra-ai-chip" data-prompt="My boss has refused to pay my salary.">Unpaid wages</button>
+    <button type="button" class="ra-ai-chip" data-prompt-key="ai.chip.prompt1" data-prompt="Can police search my phone without a warrant?">Police search phone</button>
+    <button type="button" class="ra-ai-chip" data-prompt-key="ai.chip.prompt2" data-prompt="My landlord locked my apartment without notice.">Landlord lockout</button>
+    <button type="button" class="ra-ai-chip" data-prompt-key="ai.chip.prompt3" data-prompt="My boss has refused to pay my salary.">Unpaid wages</button>
   </div>
 
   <div class="ra-ai-footer">
@@ -1231,9 +1232,26 @@
     if(input) handleSend(input.value);
   });
 
+  function resolveLocalizedChipPrompt(chip){
+    if(!chip) return "";
+    var key = chip.getAttribute("data-prompt-key");
+    if(key){
+      if(window.RA_I18N_API && typeof window.RA_I18N_API.t === "function"){
+        var translated = window.RA_I18N_API.t(key);
+        if(translated) return translated;
+      }
+      var activeLang = resolveActiveTTSLanguage();
+      var dict = window.RA_I18N && window.RA_I18N.strings;
+      if(dict && dict[key] && dict[key][activeLang]){
+        return dict[key][activeLang];
+      }
+    }
+    return chip.dataset.prompt || "";
+  }
+
   document.querySelectorAll(".ra-ai-chip").forEach(function(chip){
     chip.addEventListener("click", function(){
-      var p = chip.dataset.prompt;
+      var p = resolveLocalizedChipPrompt(chip);
       if(p) handleSend(p);
     });
   });

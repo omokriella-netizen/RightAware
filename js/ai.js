@@ -18,10 +18,29 @@
   };
   const DISCLAIMER = DISCLAIMER_MAP.en;
 
+  function stripDiacritics(str){
+    return String(str || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+
   function localKB(q){
-    const s = (q||"").toLowerCase();
+    const raw = (q||"").toLowerCase();
+    const clean = stripDiacritics(raw);
+    const s = raw + " " + clean;
     const D = window.RA_RIGHTS_DETAIL || window.RA_RIGHTS || [];
-    const hit = D.find(r => ((r.title+" "+(r.summary||"")+" "+(r.keywords||"")).toLowerCase().split(/[^a-z]+/).some(w => w.length>3 && s.includes(w))));
+    const strings = (window.RA_I18N && window.RA_I18N.strings) || {};
+    const hit = D.find(r => {
+      const tKey = "right." + r.id;
+      const sKey = "rightsum." + r.id;
+      const tObj = strings[tKey] || {};
+      const sObj = strings[sKey] || {};
+      const localizedBlob = [
+        tObj.yo, tObj.ig, tObj.ha, tObj.pcm,
+        sObj.yo, sObj.ig, sObj.ha, sObj.pcm
+      ].filter(Boolean).join(" ");
+      const fullHay = (r.title + " " + (r.summary||"") + " " + (r.keywords||"") + " " + localizedBlob).toLowerCase();
+      const hay = fullHay + " " + stripDiacritics(fullHay);
+      return hay.split(/[^\p{L}\p{N}]+/u).some(w => w.length > 3 && s.includes(w));
+    });
     return hit || null;
   }
   /* Shared labelled fallback used only in server mode (demo-kb mode below keeps
