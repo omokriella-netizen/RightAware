@@ -5065,10 +5065,9 @@ img {
   }
 
   .header-actions .btn-urgent {
-    gap: .22rem;
-    max-width: 82px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    gap: .25rem;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .ra-user-btn {
@@ -6809,10 +6808,10 @@ img {
   }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 600px) {
   .header-actions .btn-urgent {
-    padding: 0 7px !important;
-    max-width: 64px;
+    padding: 0 8px !important;
+    max-width: none;
   }
 
   .header-actions .btn-urgent .ra-urgent-label {
