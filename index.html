@@ -18,7 +18,7 @@
 <meta name="twitter:title" content="RightAware | Know Your Legal Rights in Nigeria"/>
 <meta name="twitter:description" content="RightAware is a Nigerian legal awareness platform helping citizens understand their rights, stop unlawful arrests, handle landlord disputes, and get legal aid."/>
 <link rel="canonical" href="https://www.rightaware.ng/"/>
-<link rel="stylesheet" href="styles.css?v=2.4"/>
+<link rel="stylesheet" href="styles.css?v=2.6"/>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -362,6 +362,7 @@
 <script src="js/ai.js"></script>
 <script src="js/chat-state.js"></script>
 <script src="js/tts-player.js"></script>
+<script src="js/search-router.js"></script>
 <script src="app.js"></script>
 <script>
 (function(){
@@ -417,18 +418,35 @@
     });
   }
 
-  // Home live search -> top matches inline + link to search page
+  // Home live search -> top matches inline + intent-routed submit
   var input = document.getElementById("homeSearchInput"), out = document.getElementById("homeSearchResults");
+  var escHtml = function(s){ return String(s==null?"":s).replace(/[&<>"]/g, function(m){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]; }); };
   function run(q){
-    q=(q||"").trim().toLowerCase();
-    if(!q){ out.innerHTML=""; return; }
-    var idx = window.RA_SEARCH_INDEX().filter(function(e){ return e.text.includes(q) || e.title.toLowerCase().includes(q); }).slice(0,4);
+    var raw = (q||"").trim();
+    var ql = raw.toLowerCase();
+    if(!ql){ out.innerHTML=""; return; }
+    var idx = window.RA_SEARCH_INDEX().filter(function(e){ return e.text.includes(ql) || e.title.toLowerCase().includes(ql); }).slice(0,4);
+    var intent = (window.RA_SEARCH_ROUTER && typeof window.RA_SEARCH_ROUTER.classify === "function")
+      ? window.RA_SEARCH_ROUTER.classify(raw, { fromSuggestion: false, directoryHitsCount: idx.length })
+      : { route: "DIRECTORY" };
+    var aiPromptCard = (intent.route === "AI")
+      ? '<div class="result" style="border-left:3px solid var(--green)"><strong>Ask RightAware AI</strong><br/><a class="link" href="ai.html?q='+encodeURIComponent(raw)+'&amp;auto=1">Get an AI answer for “'+escHtml(raw)+'” →</a></div>'
+      : '';
     out.innerHTML = idx.length
-      ? idx.map(function(e){ return '<div class="result"><strong>'+e.title+'</strong><br/><a class="link" href="'+e.url+'">Open Guide</a></div>'; }).join("") + '<div style="text-align:center"><a class="link" href="search.html?q='+encodeURIComponent(q)+'">See all results</a></div>'
-      : '<div class="result">No direct match for "<strong>'+q+'</strong>". <a class="link" href="search.html?q='+encodeURIComponent(q)+'">Search all content</a> or <a class="link" href="ai.html?q='+encodeURIComponent(q)+'">ask RightAware AI →</a></div>';
+      ? aiPromptCard + idx.map(function(e){ return '<div class="result"><strong>'+escHtml(e.title)+'</strong><br/><a class="link" href="'+escHtml(e.url)+'">Open Guide</a></div>'; }).join("") + '<div style="text-align:center"><a class="link" href="search.html?q='+encodeURIComponent(raw)+'&amp;stay=1">See all directory results</a></div>'
+      : '<div class="result">No direct match for "<strong>'+escHtml(raw)+'</strong>". <a class="link" href="ai.html?q='+encodeURIComponent(raw)+'&amp;auto=1">Ask RightAware AI →</a> or <a class="link" href="search.html?q='+encodeURIComponent(raw)+'&amp;stay=1">Search all content</a></div>';
   }
   var sf = document.getElementById("homeSearchForm");
-  if(sf) sf.addEventListener("submit", function(e){ e.preventDefault(); location.href = "search.html?q="+encodeURIComponent(input.value.trim()); });
+  if(sf) sf.addEventListener("submit", function(e){
+    e.preventDefault();
+    var raw = (input ? input.value : "").trim();
+    if(!raw) return;
+    if(window.RA_SEARCH_ROUTER && typeof window.RA_SEARCH_ROUTER.resolveUrl === "function"){
+      location.href = window.RA_SEARCH_ROUTER.resolveUrl(raw, { fromSuggestion: false });
+    } else {
+      location.href = "search.html?q=" + encodeURIComponent(raw);
+    }
+  });
   if(input) input.addEventListener("input", function(){ run(input.value); });
   document.querySelectorAll(".quick-tags button").forEach(function(b){
     if(b.dataset.q){

@@ -1,8 +1,8 @@
 /* =========================================================================
    RIGHTAWARE ZERO-TRUST TTS AUDIO PLAYER (js/tts-player.js)
    Single-responsibility audio controller with mutation locks, active memory
-   cache, mobile autoplay preservation, localized state dictionaries, and
-   race-safe abort controllers.
+   cache, mobile autoplay preservation, localized state dictionaries,
+   Web Speech fallback for en/pcm, and race-safe abort controllers.
    ========================================================================= */
 
 (function (window) {
@@ -11,6 +11,7 @@
   var currentAudio = null;
   var currentButton = null;
   var activeAbortController = null;
+  var activeUtterance = null;
   var errorTimeoutId = null;
 
   // Active in-memory cache: "lang:normalizedText" -> audioUrl (0-network replay)
@@ -22,35 +23,45 @@
       listen: "Listen",
       loading: "Loading audio...",
       stop: "Stop",
+      stopBrowser: "Stop (Browser voice)",
       error: "Audio unavailable",
+      retryError: "Audio unavailable — Tap to retry",
       tapToPlay: "Tap to play"
     },
     yo: {
       listen: "Gbọ́",
       loading: "N gbà á wọlé...",
       stop: "Dúró",
+      stopBrowser: "Dúró",
       error: "Ohun kò sí",
+      retryError: "Ohun kò sí — Tẹ́ ẹ láti gbìyànjú",
       tapToPlay: "Tẹ́ ẹ láti gbọ́"
     },
     ig: {
       listen: "Gee ntị",
       loading: "Na-ebudata...",
       stop: "Kwụsị",
+      stopBrowser: "Kwụsị",
       error: "Ọ dịghị ụda",
+      retryError: "Ọ dịghị ụda — Kpatụ ka ị nwaa ọzọ",
       tapToPlay: "Kpatụ ka ị gee"
     },
     ha: {
       listen: "Saurara",
       loading: "Ana lodawa...",
       stop: "Tsaya",
+      stopBrowser: "Tsaya",
       error: "Babu sauti",
+      retryError: "Babu sauti — Danna don sake gwadawa",
       tapToPlay: "Danna don saurare"
     },
     pcm: {
       listen: "Listen",
       loading: "De load audio...",
       stop: "Stop",
+      stopBrowser: "Stop (Browser voice)",
       error: "Audio no dey",
+      retryError: "Audio no dey — Tap to retry",
       tapToPlay: "Tap to play"
     }
   };
@@ -66,17 +77,29 @@
     }
   }
 
+  function stopBrowserSpeech() {
+    activeUtterance = null;
+    try {
+      if (typeof window.speechSynthesis !== "undefined" && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+    } catch (_) {}
+  }
+
   function stopCurrentAudio() {
     // 1. Clear any active error badge timers to avoid resetting new button states
     clearPendingErrorTimer();
 
     // 2. Abort in-flight fetch immediately
     if (activeAbortController) {
-      activeAbortController.abort();
+      try { activeAbortController.abort(); } catch (_) {}
       activeAbortController = null;
     }
 
-    // 3. Pause and disconnect current HTML5 Audio
+    // 3. Cancel any active Web Speech API utterance
+    stopBrowserSpeech();
+
+    // 4. Pause and disconnect current HTML5 Audio
     if (currentAudio) {
       try {
         currentAudio.pause();
@@ -85,7 +108,7 @@
       currentAudio = null;
     }
 
-    // 4. Reset button UI
+    // 5. Reset button UI
     if (currentButton) {
       resetButtonUI(currentButton);
       currentButton = null;
@@ -94,6 +117,7 @@
 
   function resetButtonUI(btn) {
     btn.disabled = false;
+    btn.removeAttribute("aria-busy");
     btn.classList.remove("ra-tts-loading", "ra-tts-playing", "ra-tts-error");
     var lang = btn.getAttribute("data-lang") || "en";
     var str = getStrings(lang);
@@ -101,20 +125,23 @@
       + '<span>' + str.listen + '</span>';
   }
 
-  function setPlayingUI(btn) {
+  function setPlayingUI(btn, isBrowserVoice) {
     clearPendingErrorTimer();
     btn.disabled = false;
+    btn.removeAttribute("aria-busy");
     btn.classList.remove("ra-tts-loading", "ra-tts-error");
     btn.classList.add("ra-tts-playing");
     var lang = btn.getAttribute("data-lang") || "en";
     var str = getStrings(lang);
+    var label = isBrowserVoice ? str.stopBrowser : str.stop;
     btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>'
-      + '<span>' + str.stop + '</span>';
+      + '<span>' + label + '</span>';
   }
 
   function setLoadingUI(btn) {
     clearPendingErrorTimer();
     btn.disabled = true; // Mutation lock against double-clicks
+    btn.setAttribute("aria-busy", "true");
     btn.classList.remove("ra-tts-error", "ra-tts-playing");
     btn.classList.add("ra-tts-loading");
     var lang = btn.getAttribute("data-lang") || "en";
@@ -123,23 +150,63 @@
       + '<span>' + str.loading + '</span>';
   }
 
-  function showErrorUI(btn, customMessage) {
+  function showErrorUI(btn, customMessage, persistent) {
     clearPendingErrorTimer();
     btn.disabled = false;
+    btn.removeAttribute("aria-busy");
     btn.classList.remove("ra-tts-loading", "ra-tts-playing");
     btn.classList.add("ra-tts-error");
     var lang = btn.getAttribute("data-lang") || "en";
     var str = getStrings(lang);
-    btn.innerHTML = '<span>' + (customMessage || str.error) + '</span>';
-    
-    errorTimeoutId = setTimeout(function () {
-      btn.classList.remove("ra-tts-error");
-      resetButtonUI(btn);
-      errorTimeoutId = null;
-    }, 3500);
+    btn.innerHTML = '<span>' + (customMessage || str.retryError || str.error) + '</span>';
+
+    if (!persistent) {
+      errorTimeoutId = setTimeout(function () {
+        btn.classList.remove("ra-tts-error");
+        resetButtonUI(btn);
+        errorTimeoutId = null;
+      }, 3500);
+    }
   }
 
-  function playAudioStream(audioUrl, btn, lang) {
+  function tryBrowserSpeechFallback(btn, text, lang) {
+    if (lang !== "en" && lang !== "pcm") return false;
+    if (typeof window.speechSynthesis === "undefined" || typeof window.SpeechSynthesisUtterance === "undefined") {
+      return false;
+    }
+    try {
+      stopBrowserSpeech();
+      var clean = String(text || "").replace(/\s+/g, " ").trim().slice(0, 750);
+      if (!clean) return false;
+      var utt = new window.SpeechSynthesisUtterance(clean);
+      utt.lang = "en-NG";
+      utt.rate = 0.96;
+      activeUtterance = utt;
+      currentButton = btn;
+      utt.onend = function () {
+        if (activeUtterance === utt) {
+          activeUtterance = null;
+          currentButton = null;
+          resetButtonUI(btn);
+        }
+      };
+      utt.onerror = function () {
+        if (activeUtterance === utt) {
+          activeUtterance = null;
+          currentButton = null;
+          showErrorUI(btn, getStrings(lang).retryError, true);
+        }
+      };
+      setPlayingUI(btn, true);
+      window.speechSynthesis.speak(utt);
+      return true;
+    } catch (_) {
+      activeUtterance = null;
+      return false;
+    }
+  }
+
+  function playAudioStream(audioUrl, btn, lang, rawText) {
     var str = getStrings(lang);
     var audio = new Audio(audioUrl);
     currentAudio = audio;
@@ -151,9 +218,11 @@
     };
 
     audio.onerror = function () {
-      showErrorUI(btn, str.error);
       currentAudio = null;
-      currentButton = null;
+      if (!tryBrowserSpeechFallback(btn, rawText, lang)) {
+        showErrorUI(btn, str.retryError, true);
+        currentButton = null;
+      }
     };
 
     // Mobile Autoplay Activation Defense:
@@ -163,22 +232,25 @@
     if (playPromise !== undefined) {
       playPromise
         .then(function () {
-          setPlayingUI(btn);
+          setPlayingUI(btn, false);
         })
         .catch(function (e) {
-          if (e.name === "NotAllowedError") {
+          if (e && e.name === "NotAllowedError") {
             btn.disabled = false;
+            btn.removeAttribute("aria-busy");
             btn.classList.remove("ra-tts-loading");
             btn.innerHTML = '<span>' + str.tapToPlay + '</span>';
             // Audio remains primed on currentAudio; subsequent user click plays immediately!
           } else {
-            showErrorUI(btn, str.error);
             currentAudio = null;
-            currentButton = null;
+            if (!tryBrowserSpeechFallback(btn, rawText, lang)) {
+              showErrorUI(btn, str.retryError, true);
+              currentButton = null;
+            }
           }
         });
     } else {
-      setPlayingUI(btn);
+      setPlayingUI(btn, false);
     }
   }
 
@@ -191,7 +263,13 @@
       var str = getStrings(lang);
       var cacheKey = lang + ":" + text.trim();
 
-      // Toggle action: Clicking playing button stops playback
+      // Toggle action: Clicking active browser-speech button stops playback
+      if (currentButton === btn && activeUtterance) {
+        stopCurrentAudio();
+        return;
+      }
+
+      // Toggle action: Clicking playing HTML5 audio button stops playback
       if (currentButton === btn && currentAudio) {
         if (!currentAudio.paused) {
           stopCurrentAudio();
@@ -199,9 +277,11 @@
         } else {
           // If paused or waiting in tapToPlay state, resume directly
           currentAudio.play().then(function () {
-            setPlayingUI(btn);
+            setPlayingUI(btn, false);
           }).catch(function () {
-            showErrorUI(btn, str.error);
+            if (!tryBrowserSpeechFallback(btn, text, lang)) {
+              showErrorUI(btn, str.retryError, true);
+            }
           });
           return;
         }
@@ -215,13 +295,17 @@
       // 1. ACTIVE CACHE CHECK: Zero-network replay
       if (audioMemoryCache.has(cacheKey)) {
         var cachedUrl = audioMemoryCache.get(cacheKey);
-        playAudioStream(cachedUrl, btn, lang);
+        playAudioStream(cachedUrl, btn, lang, text);
         return;
       }
 
       // 2. NETWORK PATH: Lock UI and initiate fetch with AbortController
       setLoadingUI(btn);
-      activeAbortController = new AbortController();
+      var ctrl = new AbortController();
+      activeAbortController = ctrl;
+      var fetchTimer = setTimeout(function () {
+        try { ctrl.abort(); } catch (_) {}
+      }, 22000);
 
       try {
         var endpoint = (window.RA_CONFIG && RA_CONFIG.TTS_ENDPOINT) || "/api/ai/tts";
@@ -233,13 +317,15 @@
         var res = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          signal: activeAbortController.signal,
+          signal: ctrl.signal,
           body: JSON.stringify({
             text: text,
             language: requestLang,
             voice_id: requestVoice
           })
         });
+
+        clearTimeout(fetchTimer);
 
         if (!res.ok) {
           throw new Error("HTTP " + res.status);
@@ -250,27 +336,34 @@
           throw new Error("Missing audio_url");
         }
 
-        // Cache the verified CDN audio URL in local memory
+        // Cache the verified audio URL in local page memory
         audioMemoryCache.set(cacheKey, data.audio_url);
 
         // Reset abort controller reference as request completed
-        activeAbortController = null;
+        if (activeAbortController === ctrl) activeAbortController = null;
 
         // Play the stream
-        playAudioStream(data.audio_url, btn, lang);
+        playAudioStream(data.audio_url, btn, lang, text);
 
       } catch (err) {
-        // If aborted due to user clicking another message, ignore silently
-        if (err.name === "AbortError") {
+        clearTimeout(fetchTimer);
+        // If aborted by user switching buttons/languages (activeAbortController cleared in stopCurrentAudio)
+        if (err && err.name === "AbortError" && activeAbortController !== ctrl) {
           return;
         }
+        if (activeAbortController === ctrl) activeAbortController = null;
         console.error("RightAware TTS Failure:", err);
-        showErrorUI(btn, str.error);
-        currentButton = null;
+        if (!tryBrowserSpeechFallback(btn, text, lang)) {
+          showErrorUI(btn, str.retryError, true);
+          currentButton = null;
+        }
       }
     }
   };
 
+  try {
+    document.addEventListener("ra:langchange", stopCurrentAudio);
+  } catch (_) {}
+
   window.RA_TTS_PLAYER = TTSPlayer;
 })(window);
-

@@ -4,7 +4,7 @@
 <meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>Sign Up | RightAware</title>
 <meta name="description" content="Three registration pathways: individual, legal professional, or organisation. Professional and organisation listings are published only after administrator approval."/>
-<link rel="stylesheet" href="styles.css?v=2.3"/>
+<link rel="stylesheet" href="styles.css?v=2.6"/>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
   .path-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin:1.2rem 0}
@@ -826,18 +826,6 @@
     var photo = fileNote("pPhoto"); if(photo && photo.error) return bad(photo.error, "pPhoto");
     var trap = spamTrap(); if(trap) return bad(trap);
 
-    var docLines = [];
-      if(idFile) docLines.push("Credential file recorded: " + idFile.name + " (not uploaded; original requested during verification).");
-      if(photo) docLines.push("Photo recorded: " + photo.name + " (not uploaded yet).");
-      var queueMsg =
-        "PROFESSIONAL APPLICATION (submitted via signup)\n" +
-        "Name: " + n + "\nEmail: " + em + "\nPhone: " + ph + "\nQualification: " + q + "\n" +
-        "Years: " + (val("pYears") || "not stated") + "\nLocation: " + val("pLoc") + "\n" +
-        "Areas: " + specs.join("; ") + "\nLanguages: " + chips("pLangs").join("; ") + "\n" +
-        "Availability: " + val("pAvail") + "\nFee note: " + (val("pFee") || "—") + "\n" +
-        "Bio: " + val("pBio") + "\n" + docLines.join("\n") +
-        "\nStatus: PENDING: publish only after admin approval.";
-
       var pid = "prof-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,6);
       var row = { id:pid, name:n, qualification:q, experience_yrs:val("pYears") || null,
         location:val("pLoc"), languages:chips("pLangs"), bio:val("pBio"),
@@ -889,17 +877,6 @@
     var doc = fileNote("oDoc"); if(doc && doc.error) return bad(doc.error, "oDoc");
     var logo = fileNote("oLogo"); if(logo && logo.error) return bad(logo.error, "oLogo");
     var trap = spamTrap(); if(trap) return bad(trap);
-
-    var docLines = [];
-      if(doc) docLines.push("Registration file recorded: " + doc.name + " (not uploaded; original requested during verification).");
-      if(logo) docLines.push("Logo recorded: " + logo.name + " (not uploaded yet).");
-      var queueMsg =
-        "ORGANISATION APPLICATION (submitted via signup)\n" +
-        "Organisation: " + n + "\nContact: " + person + " (" + val("oType") + ")\nEmail: " + em + "\nPhone: " + ph + "\n" +
-        "State: " + val("oState") + "\nAddress: " + (val("oAddress") || "—") + "\nWebsite: " + (val("oWeb") || "—") + "\n" +
-        "Services: " + services.join("; ") + "\nVerification hints: " + (val("oVerify") || "—") + "\n" +
-        "About: " + val("oAbout") + "\n" + docLines.join("\n") +
-        "\nStatus: PENDING: list publicly only after admin verification.";
 
       var oid = "org-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,6);
       var row = { id:oid, name:n, description:val("oAbout"), services:services, specialization:val("oType"),

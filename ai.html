@@ -23,7 +23,7 @@
   <meta name="twitter:description"
     content="Ask RightAware AI for general Nigerian legal information grounded in RightAware's verified guides — not a lawyer, not legal advice." />
   <link rel="canonical" href="https://www.rightaware.ng/ai.html" />
-  <link rel="stylesheet" href="styles.css?v=2.3" />
+  <link rel="stylesheet" href="styles.css?v=2.6" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 
@@ -231,6 +231,7 @@
             </div>
           </div>
           <div class="ra-messenger-actions">
+            <a href="index.html" class="btn btn-ghost btn-sm" aria-label="Back to RightAware home" style="text-decoration:none;">← Home</a>
             <button type="button" class="ra-sidebar-toggle-btn" id="raSidebarToggle"
               aria-label="Open past chats and emergency desks">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -260,7 +261,7 @@
               <line x1="12" y1="8" x2="12" y2="12"></line>
               <line x1="12" y1="16" x2="12.01" y2="16"></line>
             </svg>
-            <span>Search inquiry loaded. Edit below or press <strong>Send</strong> to consult RightAware AI.</span>
+            <span id="raDraftText">Search inquiry loaded. <a class="link" id="raDraftSearchFallback" href="search.html">Search laws &amp; directory instead →</a></span>
           </div>
           <button type="button" id="raDismissDraftBtn" aria-label="Dismiss notice">&times;</button>
         </div>
@@ -1278,27 +1279,39 @@
       if (clearBtn) clearBtn.addEventListener("click", startNewChat);
       if (sidebarClearBtn) sidebarClearBtn.addEventListener("click", startNewChat);
 
-      // Handle ?session= or ?q= Deep Link Contract
+      // Handle ?session= or ?q= (&auto=1) Deep Link Contract
+      var autoSubmitted = false;
+      var pendingAutoQuery = "";
       try {
         var params = new URLSearchParams(window.location.search);
         var sessParam = (params.get("session") || "").trim();
+        var queryParam = (params.get("q") || "").trim();
+        var autoParam = params.get("auto") === "1";
+
+        // Strip deep-link params synchronously BEFORE mutating state or calling handleSend
+        if (sessParam || queryParam || autoParam) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+
         if (sessParam && window.RA_CHAT_STATE) {
           window.RA_CHAT_STATE.setActiveSessionId(sessParam);
         }
-        var queryParam = (params.get("q") || "").trim();
         if (queryParam) {
-          if (heroInput) heroInput.value = queryParam;
-          if (input) input.value = queryParam;
-          if (heroInput) heroInput.focus();
-          if (draftNotice) draftNotice.removeAttribute("hidden");
+          var fallbackLink = document.getElementById("raDraftSearchFallback");
+          if (fallbackLink) {
+            fallbackLink.href = "search.html?q=" + encodeURIComponent(queryParam) + "&stay=1";
+          }
           if (draftNotice) {
             draftNotice.removeAttribute("hidden");
             draftNotice.style.display = "flex";
           }
-        }
-        // As soon as deep-link params are processed, strip them from the URL bar to prevent refresh traps
-        if (sessParam || queryParam) {
-          window.history.replaceState({}, document.title, window.location.pathname);
+          if (autoParam) {
+            pendingAutoQuery = queryParam;
+          } else {
+            if (heroInput) heroInput.value = queryParam;
+            if (input) input.value = queryParam;
+            if (heroInput) heroInput.focus();
+          }
         }
       } catch (_) { }
 
@@ -1350,6 +1363,26 @@
       hydrateActiveSession();
 
       renderSidebarSessions();
+
+      // Trigger one-shot auto-submit after session hydration when ?q=...&auto=1 was passed
+      function triggerAutoQuery() {
+        if (autoSubmitted || !pendingAutoQuery || isSubmitting) return;
+        autoSubmitted = true;
+        var qToSend = pendingAutoQuery;
+        pendingAutoQuery = "";
+        handleSend(qToSend);
+        if (draftNotice) {
+          draftNotice.removeAttribute("hidden");
+          draftNotice.style.display = "flex";
+        }
+      }
+      if (pendingAutoQuery) {
+        if (window.RA_AI && typeof window.RA_AI.ask === "function") {
+          triggerAutoQuery();
+        } else {
+          document.addEventListener("ra:ai-ready", triggerAutoQuery, { once: true });
+        }
+      }
 
       document.addEventListener("ra:session-ready", function () {
         setPills();

@@ -98,19 +98,6 @@
     }finally{ applying = false; }
   }
 
-  function pingWarmupEngine(targetLang){
-    if(!targetLang || targetLang === "en" || targetLang === "pcm") return;
-    try{
-      var endpoint = (window.RA_CONFIG && RA_CONFIG.WARMUP_ENDPOINT) || "/functions/v1/warmup-translation-engine";
-      fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ language: targetLang }),
-        keepalive: true
-      }).catch(function(){});
-    }catch(_){}
-  }
-
   function setLanguage(next, source){
     if(!next) return;
     var valid = (window.RA_I18N && window.RA_I18N.meta && window.RA_I18N.meta.languages || []).some(function(l){ return l.id === next; });
@@ -126,7 +113,6 @@
         detail: { lang: lang, source: source || "internal" }
       }));
     }catch(_){}
-    pingWarmupEngine(lang);
   }
 
   /* ---------- language selector UI ---------- */

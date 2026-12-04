@@ -226,10 +226,86 @@
       return { ok:true };
     }catch(_){ return { ok:false, error:"Could not update the password — try again." }; }
   };
-  Auth.logoutLive = async function(){
-    try{ if(this.supabaseReady()){ await RA_SUPA.client.auth.signOut(); } }catch(_){}
-    this.logout();
-    try{ Auth.mode = "demo"; }catch(_){}
+  var logoutInFlight = null;
+  var PERSONAL_STORAGE_KEYS = [
+    "ra_demo_user", "ra_profile", "ra_profile_base", "ra_profile_dirty",
+    "ra_saved", "ra_saved_base", "ra_removed", "ra_consultations",
+    "ra_consultations_remote", "ra_notifications", "ra_applications",
+    "ra_messages", "ra_sync_owner", "ra_pending_apps", "ra_pending_app",
+    "ra_ai_active_session_id", "ra_pending_chat"
+  ];
+  Auth.purgeLocalPersonalState = function(){
+    var i, k, keys = [];
+    try{
+      if(typeof localStorage !== "undefined"){
+        PERSONAL_STORAGE_KEYS.forEach(function(pk){
+          try{ localStorage.removeItem(pk); }catch(_){}
+        });
+        for(i = 0; i < localStorage.length; i++){
+          k = localStorage.key(i);
+          if(k && (k.indexOf("sb-") === 0 || k.indexOf("ra_ai_sessions_") === 0 || k.indexOf("ra_pending_chat") === 0)){
+            keys.push(k);
+          }
+        }
+        keys.forEach(function(dk){
+          try{ localStorage.removeItem(dk); }catch(_){}
+        });
+      }
+    }catch(_){}
+    try{
+      if(typeof sessionStorage !== "undefined"){
+        var sKeys = [];
+        try{ sessionStorage.removeItem("ra_ai_active_session_id"); }catch(_){}
+        try{ sessionStorage.removeItem("ra_pending_chat"); }catch(_){}
+        for(i = 0; i < sessionStorage.length; i++){
+          k = sessionStorage.key(i);
+          if(k && (k.indexOf("sb-") === 0 || k.indexOf("ra_ai_sessions_") === 0 || k.indexOf("ra_pending_chat") === 0)){
+            sKeys.push(k);
+          }
+        }
+        sKeys.forEach(function(sk){
+          try{ sessionStorage.removeItem(sk); }catch(_){}
+        });
+      }
+    }catch(_){}
+  };
+  Auth.logoutLive = function(){
+    if(logoutInFlight) return logoutInFlight;
+    var self = this;
+    logoutInFlight = (async function(){
+      try{
+        if(self.supabaseReady() && RA_SUPA.client && RA_SUPA.client.auth && typeof RA_SUPA.client.auth.signOut === "function"){
+          var signOutPromise = Promise.resolve().then(function(){
+            return RA_SUPA.client.auth.signOut({ scope: "local" });
+          }).catch(function(){});
+          var timeoutPromise = new Promise(function(resolve){ setTimeout(resolve, 2500); });
+          await Promise.race([signOutPromise, timeoutPromise]);
+        }
+      }catch(_){
+      }finally{
+        self.purgeLocalPersonalState();
+        self.logout();
+        try{ Auth.mode = "demo"; }catch(_){}
+        try{ document.dispatchEvent(new CustomEvent("ra:auth-change", { detail: { signedOut: true } })); }catch(_){}
+        logoutInFlight = null;
+      }
+    })();
+    return logoutInFlight;
+  };
+  Auth.handleLogoutClick = function(btn, redirectUrl){
+    if(btn){
+      if(btn.disabled) return;
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      if(btn.dataset && !btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+      btn.textContent = "Signing out…";
+    }
+    var target = redirectUrl || "index.html";
+    return this.logoutLive().then(function(){
+      window.location.replace(target);
+    }, function(){
+      window.location.replace(target);
+    });
   };
 
   /* Single-owner signup intake:
@@ -239,7 +315,10 @@
      The legacy localStorage ra_pending_apps / flushPendingApplication secondary
      writer is retired; stale browser keys are purged on sign-in. */
   try{
-    document.addEventListener("ra:backend-ready", function(){
+    var backendWired = false;
+    function onBackendReady(){
+      if(backendWired || !Auth.supabaseReady() || !RA_SUPA.client || !RA_SUPA.client.auth) return;
+      backendWired = true;
       try{
         Auth.mode = "supabase";
         RA_SUPA.client.auth.getSession().then(function(r){ if(r && r.data && r.data.session && r.data.session.user) Auth.mirrorSession(r.data.session.user); });
@@ -251,6 +330,8 @@
           }
         });
       }catch(_){}
-    });
+    }
+    document.addEventListener("ra:backend-ready", onBackendReady);
+    if(Auth.supabaseReady()) onBackendReady();
   }catch(_){}
 })();

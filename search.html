@@ -18,7 +18,7 @@
 <meta name="twitter:title" content="Search | RightAware"/>
 <meta name="twitter:description" content="Search all RightAware content: rights, guides, videos, FAQs and pages."/>
 <link rel="canonical" href="https://www.rightaware.ng/search.html"/>
-<link rel="stylesheet" href="styles.css?v=2.3"/>
+<link rel="stylesheet" href="styles.css?v=2.6"/>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
@@ -169,25 +169,18 @@
 <script src="content/partners.js"></script>
 <script src="content/organizations.js"></script>
 <script src="js/config.js"></script>
+<script src="js/search-router.js"></script>
 <script src="app.js"></script>
 <script>
 (function(){
   var input=document.getElementById("sInput"), out=document.getElementById("sOut");
 
-  function isConversationalDilemma(s){
-    if(!s || typeof s !== "string") return false;
-    var trimmed = s.trim();
-    if(trimmed.length < 10) return false;
-    var hasPronoun = /\b(i|my|me|myself|we|our|us|they|them|he|she)\b/i.test(trimmed);
-    var hasDilemmaVerb = /\b(locked|locked\s+up|arrested|seized|confiscated|fired|sacked|beaten|threatened|harassed|scammed|defrauded|detained|refused|extorted|evict|evicted)\b/i.test(trimmed);
-    return hasPronoun && hasDilemmaVerb;
-  }
+  function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g, function(m){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]; }); }
 
-  function run(q){
-    var raw=(q||"").trim();
-    q=raw.toLowerCase();
-    if(!q){out.innerHTML='<div class="result">Type above to search rights, guides, videos, FAQs, pages and law documents.</div>';return;}
-    var hits=window.RA_SEARCH_INDEX().map(function(e){
+  function findHits(raw){
+    var q = (raw||"").trim().toLowerCase();
+    if(!q) return [];
+    return window.RA_SEARCH_INDEX().map(function(e){
       var score=0;
       if(e.title.toLowerCase().includes(q))score+=3;
       var words=q.split(/\s+/);
@@ -200,20 +193,29 @@
       }
       return {e:e,score:score};
     }).filter(function(x){return x.score>0;}).sort(function(a,b){return b.score-a.score;}).slice(0,12);
+  }
 
-    var isDilemma = isConversationalDilemma(raw);
+  function run(q){
+    var raw=(q||"").trim();
+    if(!raw){out.innerHTML='<div class="result">Type above to search rights, guides, videos, FAQs, pages and law documents.</div>';return;}
+    var hits = findHits(raw);
+    var intent = (window.RA_SEARCH_ROUTER && typeof window.RA_SEARCH_ROUTER.classify === "function")
+      ? window.RA_SEARCH_ROUTER.classify(raw, { fromSuggestion: false, directoryHitsCount: hits.length })
+      : { route: "DIRECTORY" };
+
+    var isQuestionIntent = intent.route === "AI";
     var aiCard = '<div class="ra-search-ai-card">'
       + '<span class="ra-search-ai-badge">'
       + '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:middle"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg> '
       + 'Ask RightAware AI</span>'
-      + '<h4>Have a personal or crisis situation?</h4>'
-      + '<p>' + (hits.length === 0 ? 'No direct keyword match in our document index. ' : 'You are describing a personal scenario. ') + 'RightAware AI can analyze your situation under Nigerian law and explain your immediate legal rights.</p>'
-      + '<a class="btn btn-primary btn-sm" href="ai.html?q=' + encodeURIComponent(raw) + '">'
-      + 'Consult RightAware AI with this search →'
+      + '<h4>' + (isQuestionIntent ? 'Looking for a direct legal answer?' : 'Want a tailored explanation from RightAware AI?') + '</h4>'
+      + '<p>' + (hits.length === 0 ? 'No direct keyword match in our document index. ' : 'RightAware AI can analyze your question under Nigerian law and point you to the exact safeguards and helplines.') + '</p>'
+      + '<a class="btn btn-primary btn-sm" href="ai.html?q=' + encodeURIComponent(raw) + '&amp;auto=1">'
+      + 'Ask RightAware AI →'
       + '</a>'
       + '</div>';
 
-    var lawNote='<div class="result"><strong>Search the exact wording inside the supplied laws</strong><br/><a class="link" href="laws.html?q='+encodeURIComponent(raw)+'">Search “'+raw.replace(/</g,"&lt;")+'” inside every document →</a></div>';
+    var lawNote='<div class="result"><strong>Search the exact wording inside the supplied laws</strong><br/><a class="link" href="laws.html?q='+encodeURIComponent(raw)+'">Search “'+esc(raw)+'” inside every document →</a></div>';
 
     var resultsHtml = hits.length ? hits.map(function(x){
       var url=x.e.url;
@@ -223,20 +225,30 @@
           : "laws.html?doc="+encodeURIComponent(x.e.lawId);
       }
       var tag=x.e.kind==="partner"?'<span class="pill-green">partner</span><br/>':x.e.kind==="org"?'<span class="pill">organisation</span><br/>':x.e.title.indexOf("Law:")===0?'<span class="tag tag-soon">law document</span><br/>':"";
-      return '<div class="result">'+tag+'<strong>'+x.e.title+'</strong><br/><a class="link" href="'+url+'">Open →</a></div>';
+      return '<div class="result">'+tag+'<strong>'+esc(x.e.title)+'</strong><br/><a class="link" href="'+esc(url)+'">Open →</a></div>';
     }).join("") : '';
 
     if (hits.length === 0) {
-      out.innerHTML = aiCard + '<div class="result">No direct document match for "<strong>'+raw.replace(/</g,"&lt;")+'</strong>". Try keywords like "arrest", "rent", "salary", "vote", or "scam", or <a class="link" href="help.html">get help →</a></div>' + lawNote;
-    } else if (isDilemma) {
+      out.innerHTML = aiCard + '<div class="result">No direct document match for "<strong>'+esc(raw)+'</strong>". Try keywords like "arrest", "rent", "salary", "vote", or "scam", or <a class="link" href="help.html">get help →</a></div>' + lawNote;
+    } else if (isQuestionIntent) {
       out.innerHTML = aiCard + resultsHtml + lawNote;
     } else {
-      out.innerHTML = resultsHtml + lawNote;
+      out.innerHTML = resultsHtml + aiCard + lawNote;
     }
   }
-  var init=new URLSearchParams(location.search).get("q")||"";
+  var sp = new URLSearchParams(location.search);
+  var init = (sp.get("q") || "").trim();
+  var stay = sp.get("stay") === "1";
+  if(init && !stay && window.RA_SEARCH_ROUTER && typeof window.RA_SEARCH_ROUTER.classify === "function"){
+    var initialHits = findHits(init);
+    var initialDecision = window.RA_SEARCH_ROUTER.classify(init, { fromSuggestion: false, directoryHitsCount: initialHits.length });
+    if(initialDecision.route === "AI"){
+      location.replace(initialDecision.targetUrl);
+      return;
+    }
+  }
   input.value=init; run(init);
-  document.getElementById("sForm").addEventListener("submit",function(e){e.preventDefault();run(input.value);history.replaceState(null,"","search.html?q="+encodeURIComponent(input.value));});
+  document.getElementById("sForm").addEventListener("submit",function(e){e.preventDefault();run(input.value);history.replaceState(null,"","search.html?q="+encodeURIComponent(input.value)+"&stay=1");});
   input.addEventListener("input",function(){run(input.value);});
 })();
 </script>

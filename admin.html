@@ -18,7 +18,7 @@
 <meta name="twitter:title" content="Admin | RightAware"/>
 <meta name="twitter:description" content="RightAware administrator dashboard: registration-application review (professionals, organisations), content overview and moderation. Access is granted only to admin accounts; data access is enforced by database row-level security."/>
 <link rel="canonical" href="https://www.rightaware.ng/admin.html"/>
-<link rel="stylesheet" href="styles.css?v=2.3"/>
+<link rel="stylesheet" href="styles.css?v=2.6"/>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
   .app-item{border:1px solid var(--border);border-radius:12px;padding:.9rem 1rem;margin-bottom:.8rem;background:#fff;box-shadow:var(--shadow)}
@@ -33,6 +33,9 @@
   .admin-tabs{display:flex;gap:.5rem;flex-wrap:wrap;margin:1rem 0}
   .admin-tabs button{border:1px solid var(--border);background:#fff;border-radius:999px;padding:.45rem 1rem;font-weight:700;cursor:pointer}
   .admin-tabs button[aria-selected="true"]{background:var(--green);border-color:var(--green);color:#fff}
+  .admin-tabs .tab-badge{display:inline-flex;align-items:center;justify-content:center;margin-left:.35rem;padding:0 6px;min-width:18px;height:18px;border-radius:999px;font-size:.72rem;font-weight:800;background:#dc2626;color:#fff}
+  .admin-status-bar{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin:.75rem 0;padding:.6rem .9rem;background:#f8fafc;border:1px solid var(--border);border-radius:10px;font-size:.86rem;color:var(--navy)}
+  .admin-status-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#16a34a;margin-right:.35rem}
 </style>
 </head>
 <body>
@@ -121,7 +124,11 @@
   </div>
 </header>
 <main id="main">
-<section class="page-hero"><div class="container rv"><span class="eyebrow">Admin</span><h1 id="adminTitle">Checking access…</h1>
+<section class="page-hero"><div class="container rv"><span class="eyebrow">Admin</span>
+<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;flex-wrap:wrap">
+  <h1 id="adminTitle">Checking access…</h1>
+  <button type="button" class="btn btn-sm ws-hero-logout" id="adminLogoutBtn" hidden style="background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.32)">Log Out</button>
+</div>
 <p class="lead-dark" id="adminLine">Verifying your account role against the database…</p></div></section>
 <section class="section"><div class="container" id="adminBody"></div></section>
 </main>
@@ -252,30 +259,55 @@
 
   /* ==================== DENIED: backend on, role not admin ==================== */
   function renderDenied(role){
+    var lbtn = document.getElementById("adminLogoutBtn");
+    if(lbtn) lbtn.hidden = false;
     title.textContent = "Access denied";
     line.innerHTML = 'Signed in as <strong>' + esc((RA_AUTH.current()||{}).email || "?") + '</strong> · role: <strong>' + esc(role || "user") + '</strong>. Only administrators can open this dashboard.';
     body.innerHTML = '<div class="notice rv">Your account does not have the <code>admin</code> role. The database would refuse every query here anyway (row-level security). '
-      + 'If you believe this is wrong, an existing administrator must grant the role (see <code>docs/DATABASE.md</code>).</div>'
+      + 'If you believe this is wrong, an existing administrator must grant the role.</div>'
       + '<p><a class="btn btn-primary" href="account.html">Back to my account</a> <a class="btn btn-secondary" href="index.html">Home</a></p>';
   }
 
   /* ==================== UNLOCKED: admin dashboard ==================== */
+  var currentAdminUid = null;
+  function updateAdminStatusBar(pendingCount, unreadAlerts){
+    var bar = document.getElementById("adminStatusBar");
+    if(!bar) return;
+    var pText = (typeof pendingCount === "number") ? (pendingCount + " pending") : "Checking pending…";
+    var aText = (typeof unreadAlerts === "number") ? (unreadAlerts + " unread alert" + (unreadAlerts === 1 ? "" : "s")) : "Alerts ready";
+    bar.innerHTML = '<span><span class="admin-status-dot" aria-hidden="true"></span><strong>Connected</strong></span>'
+      + '<span>&bull;</span><span>Pending applications: <strong id="statusPendingCount">' + esc(pText) + '</strong></span>'
+      + '<span>&bull;</span><span>Admin alerts: <strong id="statusUnreadAlerts">' + esc(aText) + '</strong></span>';
+  }
+
   function renderAdmin(user){
+    currentAdminUid = user.id || null;
+    var lbtn = document.getElementById("adminLogoutBtn");
+    if(lbtn) lbtn.hidden = false;
     title.innerHTML = 'Admin dashboard <span class="pill">ADMIN</span>';
     line.innerHTML = 'Signed in as <strong>' + esc(user.email || "admin") + '</strong> · role: <strong>admin</strong>. '
       + 'Everything below is read live from the database; row-level security blocks anyone else.';
     body.innerHTML =
-      '<div class="admin-tabs" role="tablist" aria-label="Admin sections">'
+      '<div class="admin-status-bar" id="adminStatusBar" aria-live="polite"><span><span class="admin-status-dot" aria-hidden="true"></span><strong>Connected</strong></span><span>&bull;</span><span>Loading live status…</span></div>'
+      + '<div class="admin-tabs" role="tablist" aria-label="Admin sections">'
       + '<button role="tab" id="tabApps" aria-selected="true" aria-controls="panelApps">Applications</button>'
+      + '<button role="tab" id="tabAlerts" aria-selected="false" aria-controls="panelAlerts">Admin Alerts <span class="tab-badge" id="adminAlertBadge" hidden>0</span></button>'
       + '<button role="tab" id="tabContent" aria-selected="false" aria-controls="panelContent">Content overview</button>'
       + '<button role="tab" id="tabMsgs" aria-selected="false" aria-controls="panelMsgs">Contact messages</button>'
       + '</div>'
       + '<div id="panelApps" role="tabpanel" aria-labelledby="tabApps">'
         + '<div class="section-head"><span class="eyebrow">Registration applications</span><h2>Awaiting your decision</h2>'
         + '<p>Workflow: submitted → pending → verified (publish) or rejected (private). Nothing is public while pending; rejected rows stay private too.</p>'
-        + '<p class="app-meta" id="raBuild">build: admin-20261121-4 · every card, status and control below renders live from the database.</p></div>'
+        + '<p class="app-meta" id="raBuild">build: admin-20261203-1 · every card, status and control below renders live from the database.</p></div>'
         + '<div id="appsBox"><p class="empty">Loading applications…</p></div>'
-        + '<div class="notice" style="margin-top:.6rem">Approval writes to the database with your admin session; the server re-checks your role. <strong>Mark reviewed</strong> on a message marks only that message read; Approve / Reject act on the application records. A message copy is never the application record: new signups create application records atomically in the database, while legacy copies without a record offer <strong>Create application record</strong> from the applicant\'s submitted data. If a professional list is unexpectedly empty, apply <code>supabase/applications-access.sql</code> and <code>supabase/auth-triggers-and-normalization.sql</code> once, then reload.</div>'
+        + '<div class="notice" style="margin-top:.6rem">Approval writes to the database with your admin session; the server re-checks your role. <strong>Mark reviewed</strong> on a message marks only that message read; Approve / Reject act on the application records.</div>'
+      + '</div>'
+      + '<div id="panelAlerts" role="tabpanel" aria-labelledby="tabAlerts" hidden>'
+        + '<div class="section-head" style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:.5rem">'
+          + '<div><span class="eyebrow">Notifications</span><h2>Admin Alerts</h2><p>System alerts for new professional and organisation applications.</p></div>'
+          + '<button type="button" class="btn btn-outline btn-sm" id="refreshAlertsBtn">Refresh</button>'
+        + '</div>'
+        + '<div id="alertsBox"><p class="empty">Loading notifications…</p></div>'
       + '</div>'
       + '<div id="panelContent" role="tabpanel" aria-labelledby="tabContent" hidden>'
         + '<div class="section-head"><span class="eyebrow">Content</span><h2>Catalogues</h2></div>'
@@ -289,7 +321,7 @@
         + '<div id="msgsBox"><p class="empty">Loading…</p></div>'
       + '</div>';
 
-    var tabs = [["tabApps","panelApps"],["tabContent","panelContent"],["tabMsgs","panelMsgs"]];
+    var tabs = [["tabApps","panelApps"],["tabAlerts","panelAlerts"],["tabContent","panelContent"],["tabMsgs","panelMsgs"]];
     tabs.forEach(function(t){
       document.getElementById(t[0]).addEventListener("click", function(){
         tabs.forEach(function(x){
@@ -298,9 +330,15 @@
           document.getElementById(x[1]).hidden = !on;
         });
         if(t[0] === "tabMsgs") loadMessages();
+        if(t[0] === "tabAlerts") loadAdminAlerts(currentAdminUid);
       });
     });
+    var refAlerts = document.getElementById("refreshAlertsBtn");
+    if(refAlerts){
+      refAlerts.addEventListener("click", function(){ loadAdminAlerts(currentAdminUid); });
+    }
     loadApplications();
+    loadAdminAlerts(currentAdminUid);
   }
 
   /* ---------- application list ----------
@@ -735,15 +773,10 @@
 
     /* Honest empty state: say exactly what the database returned — never
        pretend rows exist, never hide a read failure in a silent catch. */
-    if(!notes.length){
-      var appMsgs = queue.length;
-      if(!pros.length && !orgs.length){
-        notes.push("The database returned no professional or organisation application rows for this admin session."
-          + (appMsgs ? " " + appMsgs + " legacy application message cop" + (appMsgs === 1 ? "y exists" : "ies exist")
-            + " without a matching application row. Run <code>supabase/auth-triggers-and-normalization.sql</code> and <code>supabase/backfill-stranded-applications.sql</code> once in Supabase, or click <strong>Create application record</strong> on any copy below. If rows already exist in the database, check that <code>supabase/applications-access.sql</code> (sections 1–2) is applied, then reload." : ""));
-      } else if(!pros.length && appMsgs){
-        notes.push("Application message copies exist, but no professional rows are visible to this admin session. Run <code>supabase/auth-triggers-and-normalization.sql</code> and <code>supabase/backfill-stranded-applications.sql</code> once, or create a record from a legacy copy below. If rows already exist in the database, verify <code>supabase/applications-access.sql</code> (sections 1–2) is applied, then reload.");
-      }
+    var totalPending = proPending.length + orgPending.length;
+    updateAdminStatusBar(totalPending, lastUnreadAlertsCount);
+    if(!notes.length && !pros.length && !orgs.length && queue.length){
+      notes.push("Legacy application message copies exist below without an application record yet. You can create a pending application record from any copy.");
     }
 
     box.innerHTML = (any ? out : '<p class="empty">No applications are awaiting review right now.</p>')
@@ -822,7 +855,95 @@
     }
   }
 
+  var lastUnreadAlertsCount = null;
+  var alertsBusy = false;
+
+  async function loadAdminAlerts(uid){
+    var box = document.getElementById("alertsBox");
+    var badge = document.getElementById("adminAlertBadge");
+    var refreshBtn = document.getElementById("refreshAlertsBtn");
+    if(!box || alertsBusy) return;
+    if(!uid){
+      box.innerHTML = '<div class="notice">No admin alerts yet. New application alerts will appear here automatically.</div>';
+      return;
+    }
+    alertsBusy = true;
+    if(refreshBtn){
+      refreshBtn.disabled = true;
+      refreshBtn.setAttribute("aria-busy", "true");
+      refreshBtn.textContent = "Refreshing…";
+    }
+    box.innerHTML = '<p class="empty">Loading notifications…</p>';
+    try{
+      var r = await RA_SUPA.client.from("notifications")
+        .select("id,title,body,read,created_at")
+        .eq("user_id", uid)
+        .order("created_at", { ascending:false })
+        .limit(50);
+      if(r.error) throw r.error;
+      var rows = r.data || [];
+      var unread = rows.filter(function(n){ return !n.read; }).length;
+      lastUnreadAlertsCount = unread;
+      if(badge){
+        badge.textContent = String(unread);
+        badge.hidden = unread === 0;
+      }
+      var statusAlertEl = document.getElementById("statusUnreadAlerts");
+      if(statusAlertEl){
+        statusAlertEl.textContent = unread + " unread alert" + (unread === 1 ? "" : "s");
+      }
+      if(!rows.length){
+        box.innerHTML = '<div class="notice">No admin alerts yet. New application alerts will appear here automatically.</div>';
+        return;
+      }
+      box.innerHTML = rows.map(function(n){
+        return '<div class="app-item" style="border-left:' + (n.read ? '1px solid var(--border)' : '4px solid var(--green)') + '">'
+          + '<div class="app-meta"><strong>' + esc(n.title || "Notification") + '</strong>'
+          + '<span>' + (n.read ? 'Read' : '<span class="pill">NEW</span>') + '</span>'
+          + '<span>' + esc(String(n.created_at || "").slice(0,19).replace("T"," ")) + '</span></div>'
+          + '<p style="margin:.3rem 0 .6rem;color:var(--muted);font-size:.9rem">' + esc(n.body || "") + '</p>'
+          + (!n.read ? '<div class="app-actions"><button type="button" class="btn btn-outline btn-sm" data-alert-read="' + esc(n.id) + '">Mark read</button></div>' : '')
+          + '</div>';
+      }).join("");
+      box.querySelectorAll("button[data-alert-read]").forEach(function(b){
+        b.addEventListener("click", async function(){
+          b.disabled = true;
+          b.setAttribute("aria-busy", "true");
+          try{
+            var u = await RA_SUPA.client.from("notifications").update({ read:true }).eq("id", b.dataset.alertRead);
+            if(u.error) throw u.error;
+            alertsBusy = false;
+            loadAdminAlerts(uid);
+          }catch(_){
+            b.disabled = false;
+            b.removeAttribute("aria-busy");
+            alert("Could not update notification. Please try again.");
+          }
+        });
+      });
+    }catch(_){
+      box.innerHTML = '<div class="notice">Notifications are currently unavailable. <button type="button" class="btn btn-outline btn-sm" id="retryAlertsBtn">Retry</button></div>';
+      var retry = document.getElementById("retryAlertsBtn");
+      if(retry){
+        retry.addEventListener("click", function(){ loadAdminAlerts(uid); });
+      }
+    }finally{
+      alertsBusy = false;
+      if(refreshBtn){
+        refreshBtn.disabled = false;
+        refreshBtn.removeAttribute("aria-busy");
+        refreshBtn.textContent = "Refresh";
+      }
+    }
+  }
+
   /* ==================== boot ==================== */
+  var adminLogoutBtn = document.getElementById("adminLogoutBtn");
+  if(adminLogoutBtn){
+    adminLogoutBtn.addEventListener("click", function(){
+      RA_AUTH.handleLogoutClick(this, "index.html");
+    });
+  }
   whenReady(function(connected){
     if(!connected){ renderLocked(); return; }
     line.textContent = "Signed in: checking your role…";

@@ -26,10 +26,17 @@
     }catch(_){}
   }
   function creds(){
-    var c = { SUPABASE_URL:"", SUPABASE_PUBLISHABLE_KEY:"" };
+    var c = { SUPABASE_URL:"", SUPABASE_PUBLISHABLE_KEY:"", TTS_ENDPOINT:"" };
     try{ Object.assign(c, window.__ENV__ || {}); }catch(_){}
     try{ var o = JSON.parse(localStorage.getItem("ra_env") || "null"); if(o) Object.assign(c, o); }catch(_){}
     return c;
+  }
+  function syncPublicConfig(c){
+    try{
+      if(c && c.TTS_ENDPOINT && window.RA_CONFIG){
+        window.RA_CONFIG.TTS_ENDPOINT = c.TTS_ENDPOINT;
+      }
+    }catch(_){}
   }
   // Dev helper: RA_SUPA.configure(url, key) stores a browser-local override then reloads.
   window.RA_SUPA.configure = function(url, key){
@@ -95,6 +102,7 @@
         try{
           if(window.RA_FEATURES) RA_FEATURES.backendConnected = true;
           if(window.RA_CONFIG){ RA_CONFIG.BACKEND = "supabase"; RA_CONFIG.SUPABASE_URL = c.SUPABASE_URL; RA_CONFIG.SUPABASE_PUBLISHABLE_KEY = c.SUPABASE_PUBLISHABLE_KEY; }
+          syncPublicConfig(c);
         }catch(_){}
         document.dispatchEvent(new CustomEvent("ra:backend-ready"));
 
@@ -114,18 +122,20 @@
   }
 
   var c = creds();
+  syncPublicConfig(c);
   if(c.SUPABASE_URL && c.SUPABASE_PUBLISHABLE_KEY) start(c);
   // ALWAYS try the generated public file (git-ignored). It merges only keys
   // that are still missing (never clobbers window.__ENV__/ra_env values) and
-  // it may carry TURNSTILE_SITE_KEY even when the Supabase credentials already
-  // came from elsewhere — skipping it silently disabled CAPTCHA. Missing file
+  // it may carry TURNSTILE_SITE_KEY / TTS_ENDPOINT even when the Supabase credentials already
+  // came from elsewhere — skipping it silently disabled CAPTCHA/TTS config. Missing file
   // = quiet demo mode (onerror is expected on fresh checkouts).
   try{
     var es = document.createElement("script");
     es.src = base + "env.local.js";
     es.onload = function(){
-      if(started) return; // already started from existing creds
       var c2 = creds();
+      syncPublicConfig(c2);
+      if(started) return; // already started from existing creds
       if(c2.SUPABASE_URL && c2.SUPABASE_PUBLISHABLE_KEY) start(c2);
     };
     es.onerror = function(){ /* no generated env file - stay in demo mode */ };

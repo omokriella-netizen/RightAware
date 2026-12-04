@@ -18,7 +18,7 @@
 <meta name="twitter:title" content="My Account | RightAware"/>
 <meta name="twitter:description" content="Manage your legal consultations, AI inquiry history, saved offline rights, notifications, and personal profile."/>
 <link rel="canonical" href="https://www.rightaware.ng/account.html"/>
-<link rel="stylesheet" href="styles.css?v=2.3"/>
+<link rel="stylesheet" href="styles.css?v=2.6"/>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
   /* ==========================================================================
@@ -43,6 +43,20 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 0.75rem;
+  }
+  .ws-hero-logout {
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .ws-hero-logout:hover,
+  .ws-hero-logout:focus-visible {
+    background: rgba(220, 38, 38, 0.85);
+    border-color: #fca5a5;
+    color: #ffffff;
   }
   .ws-hero-identity {
     display: flex;
@@ -506,10 +520,18 @@
     gap: 1.5rem;
     align-items: start;
   }
+  .profile-side-col {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
   @media (max-width: 820px) {
     .profile-grid {
       grid-template-columns: 1fr;
       gap: 1.25rem;
+    }
+    .profile-side-col {
+      order: -1;
     }
   }
   .ws-card-box {
@@ -714,6 +736,7 @@
           <span class="ws-sync-badge" id="syncStatusBadge"><span class="sync-dot" id="syncDot"></span> <span id="syncText">Synced</span></span>
         </div>
       </div>
+      <button type="button" class="btn btn-sm ws-hero-logout" id="heroLogoutBtn">Log Out</button>
     </div>
   </section>
 
@@ -874,7 +897,18 @@
         </form>
 
         <!-- Preferences & Account Actions -->
-        <div style="display:flex; flex-direction:column; gap:1.25rem;">
+        <div class="profile-side-col">
+          <!-- Explicit Sign Out Box (top of column & first on mobile) -->
+          <div class="ws-card-box" style="border-color: rgba(220, 38, 38, 0.25);">
+            <h3 style="color: #b91c1c; border-bottom-color: rgba(220, 38, 38, 0.15);">Session &amp; Security</h3>
+            <p style="font-size:0.86rem; color:var(--muted); margin:0 0 0.85rem;">
+              Signed in as <strong id="signOutEmail">Member</strong>. Ending your session clears authentication credentials and personal caches from this device.
+            </p>
+            <button type="button" class="btn btn-outline btn-sm" id="panelLogoutBtn" style="color:#b91c1c; border-color:#fca5a5;">
+              Sign Out of Account
+            </button>
+          </div>
+
           <form class="ws-card-box" id="setForm">
             <h3>Account Preferences</h3>
             <label style="display:flex; align-items:center; gap:0.5rem; font-weight:normal; margin-bottom:0.75rem; cursor:pointer;">
@@ -888,17 +922,6 @@
             <button class="btn btn-secondary btn-sm" type="submit" id="saveSettingsBtn">Save Preferences</button>
             <p class="form-note-status" id="setOut" role="status" aria-live="polite"></p>
           </form>
-
-          <!-- Explicit Sign Out Box -->
-          <div class="ws-card-box" style="border-color: rgba(220, 38, 38, 0.25);">
-            <h3 style="color: #b91c1c; border-bottom-color: rgba(220, 38, 38, 0.15);">Session &amp; Security</h3>
-            <p style="font-size:0.86rem; color:var(--muted); margin:0 0 0.85rem;">
-              Signed in as <strong id="signOutEmail">Member</strong>. Ending your session clears authentication credentials from this device.
-            </p>
-            <button type="button" class="btn btn-outline btn-sm" id="panelLogoutBtn" style="color:#b91c1c; border-color:#fca5a5;">
-              Sign Out of Account
-            </button>
-          </div>
         </div>
       </div>
     </section>
@@ -1065,12 +1088,13 @@
   }
 
   /* 3. Session Sign Out Handlers */
-  function handleLogout(){
-    RA_AUTH.logoutLive().then(function(){
-      window.location.href = "index.html";
-    });
+  function handleLogout(e){
+    var btn = e && e.currentTarget ? e.currentTarget : null;
+    RA_AUTH.handleLogoutClick(btn, "index.html");
   }
   document.getElementById("logoutBtn").addEventListener("click", handleLogout);
+  var heroLogoutBtn = document.getElementById("heroLogoutBtn");
+  if(heroLogoutBtn) heroLogoutBtn.addEventListener("click", handleLogout);
   document.getElementById("panelLogoutBtn").addEventListener("click", handleLogout);
 
   /* 4. Tab Router (Browser History pushState / popstate Contract) */

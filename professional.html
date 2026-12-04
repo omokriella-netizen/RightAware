@@ -23,7 +23,7 @@
   <meta name="twitter:description"
     content="RightAware workspace for verified legal professionals: profile, public directory preview, consultation requests, reviews, notifications and account security. Access requires the professional role AND a verified professionals record; both checked against the database on every load; row-level security decides what is readable." />
   <link rel="canonical" href="https://www.rightaware.ng/professional.html" />
-  <link rel="stylesheet" href="styles.css?v=2.3" />
+  <link rel="stylesheet" href="styles.css?v=2.6" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
     .ws-tabs {
@@ -316,7 +316,10 @@
   <main id="main">
     <section class="page-hero">
       <div class="container rv"><span class="eyebrow">Legal professional</span>
-        <h1 id="wsTitle">Checking access…</h1>
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;flex-wrap:wrap">
+          <h1 id="wsTitle">Checking access…</h1>
+          <button type="button" class="btn btn-sm ws-hero-logout" id="wsLogoutBtn" hidden style="background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.32)">Log Out</button>
+        </div>
         <p class="lead-dark" id="wsLine">Verifying your professional record against the database…</p>
       </div>
     </section>
@@ -1022,7 +1025,7 @@
         byId("pwBtn").addEventListener("click", changePassword);
         byId("pwForm").addEventListener("submit", function (e) { e.preventDefault(); changePassword(); });
         byId("acLogout").addEventListener("click", function () {
-          RA_AUTH.logoutLive().then(function () { location.href = "index.html"; }, function () { location.href = "index.html"; });
+          RA_AUTH.handleLogoutClick(this, "index.html");
         });
       }
       function changePassword() {
@@ -1063,12 +1066,19 @@
       }
 
       /* ==================== boot ==================== */
+      var wsLogoutBtn = byId("wsLogoutBtn");
+      if (wsLogoutBtn) {
+        wsLogoutBtn.addEventListener("click", function () {
+          RA_AUTH.handleLogoutClick(this, "index.html");
+        });
+      }
       whenReady(function (connected) {
         if (!connected) { renderLocked(); return; }
         line.textContent = "Signed in. Checking your professional record…";
         RA_AUTH.fetchRole().then(function (role) {
           var u = RA_AUTH.current() || {};
           if (!u.email) { renderSignedOut(); return; }
+          if (wsLogoutBtn) wsLogoutBtn.hidden = false;
           uRef = u;
           loadOwnRow(u).then(function (res) {
             return rolesNow().then(function (roles) {

@@ -100,8 +100,8 @@ const fileContent = `${headerComment}window.RA_I18N = {
       { id: "en",    label: "EN",      nativeLabel: "EN" },
       { id: "pcm",   label: "Pidgin",  nativeLabel: "Pidgin" },
       { id: "yo",    label: "Yorùbá",  nativeLabel: "Yorùbá" },
-      { id: "ig",    label: "Igbo",    nativeLabel: "Asụsụ Igbo" },
-      { id: "ha",    label: "Hausa",   nativeLabel: "Harshen Hausa" }
+      { id: "ig",    label: "Igbo",    nativeLabel: "Igbo" },
+      { id: "ha",    label: "Hausa",   nativeLabel: "Hausa" }
     ],
     futureLanguages: ["Nigerian Sign Language"]
   },

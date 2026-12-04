@@ -10,8 +10,8 @@ window.RA_I18N = {
       { id: "en",    label: "EN",      nativeLabel: "EN" },
       { id: "pcm",   label: "Pidgin",  nativeLabel: "Pidgin" },
       { id: "yo",    label: "Yorùbá",  nativeLabel: "Yorùbá" },
-      { id: "ig",    label: "Igbo",    nativeLabel: "Asụsụ Igbo" },
-      { id: "ha",    label: "Hausa",   nativeLabel: "Harshen Hausa" }
+      { id: "ig",    label: "Igbo",    nativeLabel: "Igbo" },
+      { id: "ha",    label: "Hausa",   nativeLabel: "Hausa" }
     ],
     futureLanguages: ["Nigerian Sign Language"]
   },
@@ -726,9 +726,9 @@ window.RA_I18N = {
   "home.nav": {
     "en": "Home",
     "pcm": "Home",
-    "yo": "Àwọn Kókó Ọ̀rọ̀",
-    "ig": "Isiokwu Ndị Dị Mkpa",
-    "ha": "Manyan Batutuwa"
+    "yo": "Ilé",
+    "ig": "Ụlọ",
+    "ha": "Gida"
   },
   "search.placeholder": {
     "en": "Try 'bail', 'rent', 'vote', 'scam'…",
@@ -2553,7 +2553,7 @@ window.RA_I18N = {
   "nav.tab.rights": {
     "en": "Rights",
     "pcm": "Rights",
-    "yo": "Àwọn Ẹ̀tọ́",
+    "yo": "Ẹ̀tọ́",
     "ig": "Ikike",
     "ha": "Hakkoki"
   },

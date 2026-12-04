@@ -72,14 +72,15 @@
    supplied logo in headers/footers, Right of the Day (client-injected).
    v4: cleanUrls (Vercel 308s) must stay OFF - a 308 makes addAll/fetch store a
    redirected response, and answering a navigation with it fails with net::ERR_FAILED. */
-const CACHE = "rightaware-v16";
+const CACHE = "rightaware-v17";
 const CORE = [
   "./", "./index.html", "./rights.html", "./laws.html", "./videos.html",
-  "./organizations.html", "./partners.html", "./resources.html", "./help.html", "./about.html",
-  "./contact.html", "./search.html",
+  "./organizations.html", "./partners.html", "./resources.html", "./printables.html",
+  "./help.html", "./about.html", "./contact.html", "./search.html",
   "./rights/topic.html", "./rights/arrest-rights.html",
   "./styles.css", "./app.js", "./data.js",
   "./js/config.js", "./js/db.js", "./js/auth.js", "./js/ai.js",
+  "./js/ai-renderer.js", "./js/chat-state.js", "./js/tts-player.js", "./js/search-router.js",
   "./js/turnstile.js",
   "./js/i18n.js", "./content/i18n.js",
   "./content/rights.js", "./content/laws.js", "./content/videos.js",
@@ -105,9 +106,19 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   const sameOrigin = url.origin === self.location.origin;
 
-  // API + authenticated + cross-origin traffic: never in the public cache.
-  if (url.pathname.startsWith("/api/") || req.headers.get("authorization")) {
-    e.respondWith(fetch(req).catch(() => new Response(JSON.stringify({ ok: false, error: "offline" }), { headers: { "Content-Type": "application/json" } })));
+  // API + Supabase auth/rest/storage/functions + authenticated traffic: never in public cache.
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/auth/v1/") ||
+    url.pathname.startsWith("/rest/v1/") ||
+    url.pathname.startsWith("/storage/v1/") ||
+    url.pathname.startsWith("/functions/v1/") ||
+    req.headers.get("authorization")
+  ) {
+    e.respondWith(fetch(req).catch(() => new Response(JSON.stringify({ ok: false, error: "offline" }), {
+      status: 503,
+      headers: { "Content-Type": "application/json" }
+    })));
     return;
   }
   // Connection files: always fresh so regenerated keys / connector updates apply at once.
@@ -147,7 +158,7 @@ self.addEventListener("fetch", (e) => {
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then((hit) => {
       if (hit) { fromNetwork(null); return hit; }   // background refresh, no reload needed
-      return fromNetwork(caches.match("./offline.html"));
+      return fromNetwork(new Response("", { status: 503, statusText: "Offline" }));
     })
   );
 });

@@ -266,10 +266,24 @@
 
       var cur = (window.RA_AUTH && typeof window.RA_AUTH.current === "function") ? window.RA_AUTH.current() : null;
       var isAuthed = !!(cur && !cur.demo && (cur.supabaseId || cur.email));
+      var role = (cur && cur.role || "user").toLowerCase();
+
+      var roleLink = "";
+      if(isAuthed){
+        if(role === "admin"){
+          roleLink = '<a href="' + base + 'admin.html"' + (page === "admin.html" ? ' class="active"' : '') + '>Admin Dashboard</a>';
+        } else if(role === "professional"){
+          roleLink = '<a href="' + base + 'professional.html"' + (page === "professional.html" ? ' class="active"' : '') + '>Professional Workspace</a>';
+        } else if(role === "organization"){
+          roleLink = '<a href="' + base + 'organization.html"' + (page === "organization.html" ? ' class="active"' : '') + '>Organization Desk</a>';
+        }
+      }
 
       var authLink = isAuthed
-        ? '<a href="' + base + 'account.html">My Account &amp; Workspace</a>'
-        : '<a href="' + base + 'login.html">Log In / Register</a>';
+        ? roleLink
+          + '<a href="' + base + 'account.html"' + (page === "account.html" ? ' class="active"' : '') + '>My Account &amp; Workspace</a>'
+          + '<button type="button" class="mobile-nav-logout" id="mobileNavLogoutBtn">Log Out</button>'
+        : '<a href="' + base + 'login.html"' + (page === "login.html" ? ' class="active"' : '') + '>Log In / Register</a>';
 
       mNav.innerHTML = ''
         + '<div class="mobile-nav-top">'
@@ -279,7 +293,7 @@
         + '  <button type="button" class="mobile-nav-close" id="mobileNavClose" aria-label="Close menu">✕</button>'
         + '</div>'
         + '<div class="mobile-nav-body">'
-        + '  <form data-global-search class="msearch" role="search" style="margin-bottom:0.75rem;"><input type="search" placeholder="Search rights, laws, topics…" aria-label="Search"/></form>'
+        + '  <form data-global-search class="msearch" role="search" data-base="' + esc(base) + '" style="margin-bottom:0.75rem;"><input type="search" placeholder="Search rights, laws, topics…" aria-label="Search"/></form>'
         + '  <div class="mobile-nav-section-title">Core Civic Library</div>'
         + '  <a href="' + base + 'index.html"' + (page === "index.html" || page === "" ? ' class="active"' : '') + '>Home</a>'
         + '  <a href="' + base + 'rights.html"' + (page === "rights.html" || page.indexOf("topic.html") !== -1 ? ' class="active"' : '') + '>Explore Rights (28 Guides)</a>'
@@ -317,9 +331,72 @@
         a.addEventListener("click", closeNav);
       });
 
-      document.addEventListener("keydown", function(e){
-        if(e.key === "Escape" && mNav.classList.contains("open")){
+      var mLogoutBtn = document.getElementById("mobileNavLogoutBtn");
+      if(mLogoutBtn){
+        mLogoutBtn.addEventListener("click", function(){
+          if(window.RA_AUTH && typeof window.RA_AUTH.handleLogoutClick === "function"){
+            window.RA_AUTH.handleLogoutClick(mLogoutBtn, base + "index.html");
+          } else if(window.RA_AUTH && typeof window.RA_AUTH.logoutLive === "function"){
+            window.RA_AUTH.logoutLive().then(function(){ location.replace(base + "index.html"); });
+          } else {
+            location.replace(base + "index.html");
+          }
+        });
+      }
+
+      var mSearchForm = mNav.querySelector("form[data-global-search]");
+      if(mSearchForm){
+        mSearchForm.addEventListener("submit", function(e){
+          e.preventDefault();
+          var inp = mSearchForm.querySelector("input[type=search]");
+          var q = (inp ? inp.value : "").trim();
           closeNav();
+          routeGlobalSearch(q, base);
+        });
+      }
+
+      if(!mNav.dataset.escBound){
+        mNav.dataset.escBound = "1";
+        document.addEventListener("keydown", function(e){
+          if(e.key === "Escape" && mNav.classList.contains("open")){
+            closeNav();
+          }
+        });
+      }
+    }
+
+    function routeGlobalSearch(q, base){
+      var b = base || getBasePath();
+      if(window.RA_SEARCH_ROUTER && typeof window.RA_SEARCH_ROUTER.resolveUrl === "function"){
+        location.href = window.RA_SEARCH_ROUTER.resolveUrl(q, { fromSuggestion: false, base: b });
+        return;
+      }
+      location.href = q ? (b + "search.html?q=" + encodeURIComponent(q)) : (b + "search.html");
+    }
+
+    function compactUrgentHeaderBtn(){
+      document.querySelectorAll(".header-actions .btn-urgent").forEach(function(uBtn){
+        if(uBtn.dataset.raUrgentWrapped) return;
+        uBtn.dataset.raUrgentWrapped = "1";
+        if(!uBtn.getAttribute("aria-label")) uBtn.setAttribute("aria-label", "Urgent Help");
+        var textNodes = [];
+        for(var i = 0; i < uBtn.childNodes.length; i++){
+          if(uBtn.childNodes[i].nodeType === 3 && uBtn.childNodes[i].nodeValue.trim()){
+            textNodes.push(uBtn.childNodes[i]);
+          }
+        }
+        if(textNodes.length){
+          var labelText = textNodes.map(function(n){ return n.nodeValue.trim(); }).join(" ");
+          textNodes.forEach(function(n){ n.parentNode.removeChild(n); });
+          var fullSpan = document.createElement("span");
+          fullSpan.className = "ra-urgent-label";
+          fullSpan.textContent = labelText;
+          var shortSpan = document.createElement("span");
+          shortSpan.className = "ra-urgent-short";
+          shortSpan.setAttribute("aria-hidden", "true");
+          shortSpan.textContent = "SOS";
+          uBtn.appendChild(fullSpan);
+          uBtn.appendChild(shortSpan);
         }
       });
     }
@@ -339,16 +416,10 @@
         + '</span>'
         + '<input type="search" placeholder="Search rights, laws…" aria-label="Search rights, laws"/>';
 
-      form.addEventListener("submit", function(e){
-        e.preventDefault();
-        var inp = form.querySelector("input[type=search]");
-        var q = (inp ? inp.value : "").trim();
-        if(q) location.href = base + "search.html?q=" + encodeURIComponent(q);
-      });
-
       actions.insertBefore(form, actions.firstChild);
     }
 
+    compactUrgentHeaderBtn();
     ensureHeaderSearch();
     hydrateDesktopNav();
     hydrateMobileNav();
@@ -421,6 +492,12 @@
       document.addEventListener("ra:langchange", function(){
         setTimeout(updateNavWidth, 60);
       });
+      document.addEventListener("ra:session-ready", function(){
+        setTimeout(evaluateBudget, 60);
+      });
+      document.addEventListener("ra:auth-change", function(){
+        setTimeout(evaluateBudget, 60);
+      });
     }
 
     setupNavResponsiveBudget();
@@ -461,7 +538,7 @@
           if(!existingMenu){
             var wrap = document.createElement("div");
             wrap.className = "nav-dropdown ra-user-menu";
-            wrap.innerHTML = '<button type="button" class="btn btn-outline btn-sm nav-dropdown-btn ra-user-btn" aria-expanded="false" aria-haspopup="true">'
+            wrap.innerHTML = '<button type="button" class="btn btn-sm nav-dropdown-btn ra-user-btn" aria-label="Account menu: ' + esc(name) + '" aria-expanded="false" aria-haspopup="true">'
               + '<svg class="ra-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>'
               + '<span class="ra-user-name">' + esc(name) + '</span>'
               + '<svg class="ra-chevron" width="10" height="6" viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 1 5 5 9 1"></polyline></svg>'
@@ -482,14 +559,16 @@
             var logoutBtn = wrap.querySelector(".ra-logout-link");
             if(logoutBtn){
               logoutBtn.addEventListener("click", function(){
-                if(window.RA_AUTH && typeof window.RA_AUTH.logoutLive === "function"){
+                if(window.RA_AUTH && typeof window.RA_AUTH.handleLogoutClick === "function"){
+                  window.RA_AUTH.handleLogoutClick(logoutBtn, base + "index.html");
+                } else if(window.RA_AUTH && typeof window.RA_AUTH.logoutLive === "function"){
                   window.RA_AUTH.logoutLive().then(function(){
-                    location.reload();
+                    location.replace(base + "index.html");
                   }).catch(function(){
-                    location.reload();
+                    location.replace(base + "index.html");
                   });
                 } else {
-                  location.href = base + "login.html";
+                  location.replace(base + "login.html");
                 }
               });
             }
@@ -538,11 +617,13 @@
     }
 
     syncHeaderAuth();
-    document.addEventListener("ra:session-ready", syncHeaderAuth);
-    document.addEventListener("ra:backend-ready", syncHeaderAuth);
+    document.addEventListener("ra:session-ready", function(){ syncHeaderAuth(); hydrateMobileNav(); });
+    document.addEventListener("ra:backend-ready", function(){ syncHeaderAuth(); hydrateMobileNav(); });
+    document.addEventListener("ra:auth-change", function(){ syncHeaderAuth(); hydrateMobileNav(); });
     window.addEventListener("storage", function(e){
-      if(e.key === "ra_auth" || e.key === "ra_env" || (e.key && e.key.indexOf("sb-") === 0)){
+      if(e.key === "ra_auth" || e.key === "ra_demo_user" || e.key === "ra_env" || (e.key && e.key.indexOf("sb-") === 0)){
         syncHeaderAuth();
+        hydrateMobileNav();
       }
     });
 
@@ -552,13 +633,14 @@
       var href = (a.getAttribute("href")||"").toLowerCase();
       if(href === page || (page==="" && href==="index.html")) a.classList.add("active");
     });
-    // Header search -> search page
+    // Header search -> intent router (AI vs directory search)
     document.querySelectorAll("form[data-global-search]").forEach(function(f){
+      if(f.closest("#mobileNav")) return; // bound inside hydrateMobileNav
       f.addEventListener("submit", function(e){
         e.preventDefault();
-        var q = f.querySelector("input[type=search]").value.trim();
-        var base = f.getAttribute("data-base") || "";
-        location.href = base + "search.html?q=" + encodeURIComponent(q);
+        var q = (f.querySelector("input[type=search]").value || "").trim();
+        var base = f.getAttribute("data-base") || getBasePath();
+        routeGlobalSearch(q, base);
       });
     });
     // Footer year
@@ -612,9 +694,26 @@
         }
       }
       var rootBase = me ? me.slice(0, me.lastIndexOf("/") + 1) : "";
+      if(!window.RA_AUTH){
+        var authS = document.createElement("script");
+        authS.src = rootBase + "js/auth.js";
+        authS.async = false;
+        authS.onload = function(){
+          syncHeaderAuth();
+          hydrateMobileNav();
+          updateBottomNavAuth();
+          try{ document.dispatchEvent(new CustomEvent("ra:auth-change")); }catch(_){}
+        };
+        document.head.appendChild(authS);
+      }
+      if(!window.RA_SEARCH_ROUTER){
+        var srS = document.createElement("script");
+        srS.src = rootBase + "js/search-router.js";
+        document.head.appendChild(srS);
+      }
       var supa = document.createElement("script");
       supa.src = rootBase + "js/supabase-client.js";
-      supa.defer = true;
+      supa.async = false;
       document.head.appendChild(supa);
       // i18n: dictionary first, engine second (English ⇄ Nigerian Pidgin, more later).
       var dictS = document.createElement("script");

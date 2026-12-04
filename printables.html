@@ -18,7 +18,7 @@
 <meta name="twitter:title" content="Printable Resources | RightAware"/>
 <meta name="twitter:description" content="Printable RightAware checklists and guides: police encounter, tenancy evidence, salary-claim file, every rights guide, plus official documents to download."/>
 <link rel="canonical" href="https://www.rightaware.ng/printables.html"/>
-<link rel="stylesheet" href="styles.css?v=2.3"/>
+<link rel="stylesheet" href="styles.css?v=2.6"/>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
@@ -113,6 +113,17 @@
   <p class="lead-dark">Every printable on RightAware in one place: the three checklists, all rights guides (print from your browser) and official documents you can download. Nothing here is locked behind an account.</p>
   <div class="chip-row"><a href="#checklists">Checklists</a><a href="#printguides">Rights guides</a><a href="#printdocs">Official documents</a><a href="resources.html#downloads">Back to Resources</a></div>
   <div class="hero-cta"><button class="btn btn-primary" id="printAll" type="button">Print this page</button><a class="btn btn-ghost" href="resources.html#downloads">Resources overview</a></div>
+  <form id="printFilterForm" class="search-form" role="search" style="margin:1.1rem 0 0" onsubmit="return false;">
+    <input id="printSearchInput" type="search" placeholder="Filter printables… e.g. 'bail', 'tenancy', 'salary', 'constitution'" aria-label="Filter printable checklists and guides" autocomplete="off"/>
+    <button class="btn btn-outline btn-sm" id="printSearchClear" type="button" hidden>Clear</button>
+  </form>
+  <p id="printSearchStatus" class="form-note" aria-live="polite" style="margin:.55rem 0 0"></p>
+  <div id="printEmptyState" class="notice" hidden style="margin-top:.8rem">
+    <strong>No printable cards match your filter.</strong> Try another keyword or
+    <button type="button" class="btn btn-outline btn-sm" id="printEmptyReset">Clear filter</button>
+    <a class="btn btn-primary btn-sm" id="printSearchLawsLink" href="laws.html">Search inside full Nigerian statutes →</a>
+  </div>
+  <p style="margin:.65rem 0 0"><a class="link" id="printLawsDirectLink" href="laws.html">Search inside full Nigerian statutes →</a></p>
   </div>
 </div></section>
 
@@ -237,18 +248,85 @@
 <script src="app.js"></script>
 <script>
 (function(){
+  "use strict";
   function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
   var det = window.RA_RIGHTS_DETAIL||[];
   var G = (window.RA_RIGHTS||[]);
-  if(!G.length) G = det.map(function(x){ return { icon:x.icon, title:x.title, summary:x.summary, id:x.id }; });
-  document.getElementById("prGuides").innerHTML = G.map(function(r){
-    var direct = r.fullGuide || r.slug;
-    var m = direct ? null : det.filter(function(x){ return x.title===r.title && !x.fullGuide; })[0];
-    var url = direct || (m ? ("rights/topic.html?id="+m.id) : (r.id ? ("rights/topic.html?id="+r.id) : "rights.html"));
-    var iconBadge = '<div class="card-icon-badge"><svg class="ra-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg></div>';
-    return '<article class="card rv">'+iconBadge+'<h3>'+esc(r.title)+'</h3><p>'+esc(r.summary)+'</p>'+badge+'<a class="link card-link" href="'+esc(url)+'">Open & print →</a></article>';
-  }).join("");
-  document.getElementById("printAll").addEventListener("click", function(){ window.print(); });
+  if(!G.length) G = det.map(function(x){ return { icon:x.icon, title:x.title, summary:x.summary, id:x.id, fullGuide:x.fullGuide }; });
+  var prGuidesEl = document.getElementById("prGuides");
+  if(prGuidesEl){
+    if(G.length){
+      prGuidesEl.innerHTML = G.map(function(r){
+        var direct = r.fullGuide || r.slug;
+        var m = direct ? null : det.filter(function(x){ return x.title===r.title && !x.fullGuide; })[0];
+        var url = direct || (m ? ("rights/topic.html?id="+m.id) : (r.id ? ("rights/topic.html?id="+r.id) : "rights.html"));
+        var badge = r.fullGuide ? '<span class="tag">Full guide</span>' : '<span class="tag tag-soon">Overview</span>';
+        var iconBadge = '<div class="card-icon-badge"><svg class="ra-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg></div>';
+        var kw = [r.title || "", r.summary || "", r.keywords || "", r.id || ""].join(" ");
+        return '<article class="card rv" data-search-keywords="'+esc(kw)+'">'+iconBadge+'<h3>'+esc(r.title)+'</h3><p>'+esc(r.summary||"")+'</p>'+badge+'<a class="link card-link" href="'+esc(url)+'">Open &amp; print →</a></article>';
+      }).join("");
+    } else {
+      prGuidesEl.innerHTML = '<div class="notice">No rights guides loaded right now. Please reload or open <a class="link" href="rights.html">Explore Rights</a>.</div>';
+    }
+  }
+  var printAllBtn = document.getElementById("printAll");
+  if(printAllBtn){
+    printAllBtn.addEventListener("click", function(){ window.print(); });
+  }
+
+  // Live filter across checklists, guides, and official documents
+  var filterInput = document.getElementById("printSearchInput");
+  var clearBtn = document.getElementById("printSearchClear");
+  var statusEl = document.getElementById("printSearchStatus");
+  var emptyEl = document.getElementById("printEmptyState");
+  var emptyReset = document.getElementById("printEmptyReset");
+  var lawsDirectLink = document.getElementById("printLawsDirectLink");
+  var emptyLawsLink = document.getElementById("printSearchLawsLink");
+
+  function applyFilter(){
+    var q = (filterInput ? filterInput.value : "").trim();
+    var ql = q.toLowerCase();
+    var sections = ["checklists", "printguides", "printdocs"];
+    var totalVisible = 0;
+
+    sections.forEach(function(secId){
+      var sec = document.getElementById(secId);
+      if(!sec) return;
+      var cards = sec.querySelectorAll(".cards-grid .card");
+      var secVisible = 0;
+      cards.forEach(function(card){
+        var hay = ((card.textContent || "") + " " + (card.getAttribute("data-search-keywords") || "")).toLowerCase();
+        var match = !ql || hay.indexOf(ql) !== -1;
+        card.hidden = !match;
+        if(match){ secVisible++; totalVisible++; }
+      });
+      sec.hidden = !!(ql && cards.length > 0 && secVisible === 0);
+    });
+
+    if(clearBtn) clearBtn.hidden = !q;
+    var lawsHref = q ? ("laws.html?q=" + encodeURIComponent(q)) : "laws.html";
+    if(lawsDirectLink) lawsDirectLink.href = lawsHref;
+    if(emptyLawsLink) emptyLawsLink.href = lawsHref;
+
+    if(!q){
+      if(statusEl) statusEl.textContent = "";
+      if(emptyEl) emptyEl.hidden = true;
+    } else if(totalVisible === 0){
+      if(statusEl) statusEl.textContent = '0 printable items match "' + q + '".';
+      if(emptyEl) emptyEl.hidden = false;
+    } else {
+      if(statusEl) statusEl.textContent = totalVisible + ' printable item' + (totalVisible === 1 ? '' : 's') + ' matching "' + q + '".';
+      if(emptyEl) emptyEl.hidden = true;
+    }
+  }
+
+  function resetFilter(){
+    if(filterInput){ filterInput.value = ""; filterInput.focus(); }
+    applyFilter();
+  }
+  if(filterInput) filterInput.addEventListener("input", applyFilter);
+  if(clearBtn) clearBtn.addEventListener("click", resetFilter);
+  if(emptyReset) emptyReset.addEventListener("click", resetFilter);
 })();
 </script>
 </body>

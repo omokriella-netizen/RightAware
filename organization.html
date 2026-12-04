@@ -18,7 +18,7 @@
 <meta name="twitter:title" content="Organization workspace | RightAware"/>
 <meta name="twitter:description" content="RightAware workspace for verified organizations: profile, public directory preview, published contacts and help links, notifications and account security. Access requires an owned organizations record with verification_status = verified; checked against the database on every load; row-level security decides what is readable."/>
 <link rel="canonical" href="https://www.rightaware.ng/organization.html"/>
-<link rel="stylesheet" href="styles.css?v=2.3"/>
+<link rel="stylesheet" href="styles.css?v=2.6"/>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
   .ws-tabs{display:flex;gap:.5rem;flex-wrap:wrap;margin:1rem 0}
@@ -135,7 +135,11 @@
   </div>
 </header>
 <main id="main">
-<section class="page-hero"><div class="container rv"><span class="eyebrow">Organization</span><h1 id="wsTitle">Checking access…</h1>
+<section class="page-hero"><div class="container rv"><span class="eyebrow">Organization</span>
+<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:.75rem;flex-wrap:wrap">
+  <h1 id="wsTitle">Checking access…</h1>
+  <button type="button" class="btn btn-sm ws-hero-logout" id="wsLogoutBtn" hidden style="background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.32)">Log Out</button>
+</div>
 <p class="lead-dark" id="wsLine">Verifying your organization record against the database…</p></div></section>
 <section class="section"><div class="container" id="wsBody"></div></section>
 </main>
@@ -666,7 +670,7 @@
     byId("pwBtn").addEventListener("click", changePassword);
     byId("pwForm").addEventListener("submit", function(e){ e.preventDefault(); changePassword(); });
     byId("acLogout").addEventListener("click", function(){
-      RA_AUTH.logoutLive().then(function(){ location.href = "index.html"; }, function(){ location.href = "index.html"; });
+      RA_AUTH.handleLogoutClick(this, "index.html");
     });
   }
   function changePassword(){
@@ -706,12 +710,19 @@
   }
 
   /* ==================== boot ==================== */
+  var wsLogoutBtn = byId("wsLogoutBtn");
+  if(wsLogoutBtn){
+    wsLogoutBtn.addEventListener("click", function(){
+      RA_AUTH.handleLogoutClick(this, "index.html");
+    });
+  }
   whenReady(function(connected){
     if(!connected){ renderLocked(); return; }
     line.textContent = "Signed in: checking your organization record…";
     RA_AUTH.fetchRole().then(function(){
       var u = RA_AUTH.current() || {};
       if(!u.email){ renderSignedOut(); return; }
+      if(wsLogoutBtn) wsLogoutBtn.hidden = false;
       uRef = u;
       loadOwnOrg(u).then(function(res){
         if(!res.error && res.row && res.row.verification_status === "verified"){

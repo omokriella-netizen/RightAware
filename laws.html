@@ -18,7 +18,7 @@
 <meta name="twitter:title" content="Laws &amp; Legal Documents Library | RightAware"/>
 <meta name="twitter:description" content="Search and read the actual legal documents supplied for RightAware, including the 1999 Constitution, Electoral Act 2022, Marriage Act, Lagos Tenancy Law 2011, and ACJA 2015, with in-browser reading and downloads."/>
 <link rel="canonical" href="https://www.rightaware.ng/laws.html"/>
-<link rel="stylesheet" href="styles.css?v=2.3"/>
+<link rel="stylesheet" href="styles.css?v=2.6"/>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400..700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -31,9 +31,12 @@
   .badge-scan{background:#422006;color:#fbbf24}
   .badge-type{background:#1e293b;color:#e2e8f0}
   .badge-juris{background:#3b0764;color:#d8b4fe}
-  .snippet{background:#0f172a;border-left:3px solid #22c55e;padding:.6rem .7rem;border-radius:.4rem;font-size:.88rem;line-height:1.5;margin:.5rem 0;white-space:normal}
-  .snippet mark{background:#fde047;color:#111;padding:0 .1em;border-radius:2px}
-  .snippet .pg{display:inline-block;background:#1d4ed8;color:#fff;font-size:.72rem;padding:.05rem .4rem;border-radius:.3rem;margin-right:.4rem}
+  .snippet{background:#f8fafc;color:#122620;border:1px solid #cbd5e1;border-left:4px solid #0A4D2E;padding:.65rem .8rem;border-radius:.45rem;font-size:.88rem;line-height:1.55;margin:.5rem 0;white-space:normal;cursor:pointer}
+  .snippet:hover,.snippet:focus-visible{background:#f1f5f9;border-color:#0A4D2E;outline:2px solid #0A4D2E;outline-offset:2px}
+  .snippet mark{background:#fef08a;color:#122620;padding:0 .15em;border-radius:2px;font-weight:700}
+  .snippet .pg{display:inline-block;background:#0A4D2E;color:#fff;font-size:.72rem;font-weight:700;padding:.08rem .45rem;border-radius:.3rem;margin-right:.45rem}
+  .doc-scope-bar{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;margin-top:.65rem;padding:.45rem .75rem;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);border-radius:10px;font-size:.84rem;color:#f8fafc}
+  .doc-scope-bar strong{color:#fff}
   .search-inside-bar{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.7rem 0}
   .viewer-dialog{border:none;padding:0;border-radius:.8rem;width:min(1000px,94vw);height:min(86vh,900px);background:#0b1220;box-shadow:0 24px 80px rgba(0,0,0,.5)}
   .viewer-dialog[open]{display:flex;flex-direction:column}
@@ -161,6 +164,10 @@
       </select>
       <button class="btn btn-primary" id="lawSearchBtn" type="button">Search</button>
     </div>
+    <div id="docScopeBar" class="doc-scope-bar" hidden>
+      <span>Searching inside: <strong id="docScopeTitle"></strong></span>
+      <button type="button" class="btn btn-outline btn-sm" id="docScopeClear" style="color:#fff;border-color:rgba(255,255,255,.45)">Search all documents</button>
+    </div>
     <p id="fulltextStatus" aria-live="polite"></p>
   </div>
   <div class="page-hero-media"><img src="assets/images/laws-scales-gavel.jpg" alt="Golden scales of justice beside a wooden gavel" loading="lazy"/></div>
@@ -247,12 +254,21 @@
       qInput = document.getElementById("lawQ"),
       catSel = document.getElementById("lawCat"),
       typeSel = document.getElementById("lawType"),
+      searchBtn = document.getElementById("lawSearchBtn"),
       statusEl = document.getElementById("fulltextStatus"),
-      ftResults = document.getElementById("ftResults");
-  var loadedText = {};   // docId -> {pageCount, pages:[...]}
-  var textLoading = false;
+      ftResults = document.getElementById("ftResults"),
+      scopeBar = document.getElementById("docScopeBar"),
+      scopeTitle = document.getElementById("docScopeTitle"),
+      scopeClear = document.getElementById("docScopeClear");
+  var loadedText = {};       // docId -> {pageCount, pages:[...]}
+  var inflightScripts = {};  // docId -> Array<cb>
+  var failedScripts = {};    // docId -> true
+  var activeDocId = "";
+  var searchToken = 0;
+  var debounceTimer = null;
+  var isSearchingText = false;
 
-  /* URL params: ?q=… (search) / ?doc=…&q=… (open a doc search) / ?docs=a,b&q=… */
+  /* URL params: ?q=… (search) / ?doc=…&q=… (open a doc search) */
   var params = new URLSearchParams(location.search);
   var initialQ = params.get("q") || "";
   var initialDoc = params.get("doc") || "";
@@ -264,6 +280,26 @@
 
   function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g, function(m){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]; }); }
   function lawById(id){ return (window.RA_LAWS||[]).find(function(l){ return l.id===id; }); }
+
+  function updateScopeBar(){
+    if(!scopeBar) return;
+    var l = activeDocId ? lawById(activeDocId) : null;
+    if(l){
+      if(scopeTitle) scopeTitle.textContent = l.title;
+      scopeBar.hidden = false;
+    } else {
+      activeDocId = "";
+      scopeBar.hidden = true;
+    }
+  }
+  if(scopeClear){
+    scopeClear.addEventListener("click", function(){
+      activeDocId = "";
+      updateScopeBar();
+      if(qInput.value.trim().length >= 2) runFullText();
+      else { ftResults.innerHTML = ""; statusEl.textContent = ""; renderCards(); }
+    });
+  }
 
   function relatedLinks(ids){
     return (ids||[]).map(function(id){
@@ -357,16 +393,65 @@
   }
   function renderCards(){
     var list = visibleList();
+    if(!list.length && isSearchingText){
+      grid.innerHTML = '<div class="result">Loading full-text indexes to check inside the laws…</div>';
+      return;
+    }
     grid.innerHTML = list.length ? list.map(card).join("")
       : '<div class="result">No documents match those filters. The catalog grows only through verified uploads; unverified documents are not published.</div>';
     grid.querySelectorAll("[data-open]").forEach(function(b){ b.addEventListener("click", function(){ openDoc(b.dataset.open); }); });
-    grid.querySelectorAll("[data-search]").forEach(function(b){ b.addEventListener("click", function(){
-      qInput.value = qInput.value || "Section";
-      runFullText(b.dataset.search);
-    }); });
+    grid.querySelectorAll("[data-search]").forEach(function(b){
+      b.addEventListener("click", function(){
+        activeDocId = b.dataset.search;
+        updateScopeBar();
+        qInput.scrollIntoView({ behavior:"smooth", block:"center" });
+        qInput.focus();
+        if(qInput.value.trim().length >= 2){
+          runFullText(activeDocId);
+        } else {
+          var l = lawById(activeDocId);
+          statusEl.textContent = "Type a keyword (e.g. bail, arrest, tenant, Section 35) to search inside " + (l ? l.title : "this document") + ".";
+          ftResults.innerHTML = "";
+        }
+      });
+    });
   }
 
-  /* ---------- full-text search ---------- */
+  /* ---------- full-text search (script-deduplicated) ---------- */
+  function loadSingleText(id, cb){
+    if(loadedText[id]){ cb(true); return; }
+    if(window.RA_LAW_TEXT && window.RA_LAW_TEXT[id]){
+      loadedText[id] = window.RA_LAW_TEXT[id];
+      cb(true);
+      return;
+    }
+    var l = lawById(id);
+    if(!l || !l.textFile){ cb(false); return; }
+    if(inflightScripts[id]){
+      inflightScripts[id].push(cb);
+      return;
+    }
+    delete failedScripts[id];
+    inflightScripts[id] = [cb];
+    var s = document.createElement("script");
+    s.src = l.textFile;
+    s.setAttribute("data-law-text-id", id);
+    function finish(ok){
+      var waiters = inflightScripts[id] || [];
+      delete inflightScripts[id];
+      if(ok && window.RA_LAW_TEXT && window.RA_LAW_TEXT[id]){
+        loadedText[id] = window.RA_LAW_TEXT[id];
+      } else {
+        failedScripts[id] = true;
+        if(s.parentNode) s.parentNode.removeChild(s);
+      }
+      waiters.forEach(function(fn){ fn(Boolean(loadedText[id])); });
+    }
+    s.onload = function(){ finish(true); };
+    s.onerror = function(){ finish(false); };
+    document.head.appendChild(s);
+  }
+
   function ensureText(ids, cb){
     var need = (ids||[]).filter(function(id){
       var l = lawById(id);
@@ -375,14 +460,11 @@
     if(!need.length){ cb(null); return; }
     var pending = need.length, failed = [];
     need.forEach(function(id){
-      var l = lawById(id);
-      var s = document.createElement("script");
-      s.src = l.textFile;
-      s.onload = function(){ if(window.RA_LAW_TEXT && RA_LAW_TEXT[id]) loadedText[id] = RA_LAW_TEXT[id]; done(); };
-      s.onerror = function(){ failed.push(id); done(); };
-      document.head.appendChild(s);
+      loadSingleText(id, function(ok){
+        if(!ok) failed.push(id);
+        if(--pending === 0){ cb(failed.length ? failed : null); }
+      });
     });
-    function done(){ if(--pending === 0){ cb(failed.length ? failed : null); } }
   }
 
   function snippetAround(text, q, page, docId){
@@ -401,13 +483,13 @@
     var usePhrase = phrase.length >= 3;
     docs.forEach(function(id){
       var t = loadedText[id]; if(!t) return;
-      var l = lawById(id), hits = [], seenPages = 0;
+      var l = lawById(id), hits = [];
       for(var i = 0; i < t.pages.length && hits.length < limitPerDoc; i++){
         var pageText = t.pages[i] || "";
         var low = pageText.toLowerCase();
         if(usePhrase && low.indexOf(phrase) >= 0){
           var sn = snippetAround(pageText, phrase, i+1, id);
-          if(sn){ hits.push(sn); seenPages++; }
+          if(sn) hits.push(sn);
         } else if(!usePhrase || !hits.length){
           /* fallback: all words present on the page (order-free) */
           if(words.length > 1 && words.every(function(w){ return low.indexOf(w) >= 0; })){
@@ -427,25 +509,51 @@
     return ["Section " + m[1], "SECTION " + m[1], "s. " + m[1]];
   }
 
+  function setSearchBusy(busy){
+    isSearchingText = busy;
+    if(searchBtn){
+      searchBtn.disabled = busy;
+      if(busy) searchBtn.setAttribute("aria-busy", "true");
+      else searchBtn.removeAttribute("aria-busy");
+      searchBtn.textContent = busy ? "Searching…" : "Search";
+    }
+  }
+
   function runFullText(onlyDoc){
-    var q = (onlyDoc ? (qInput.value || "Section") : qInput.value).trim();
-    if(q.length < 2){ ftResults.innerHTML = ""; statusEl.textContent = ""; renderCards(); return; }
-    if(onlyDoc){
-      var dl2 = lawById(onlyDoc);
+    var targetDoc = onlyDoc || activeDocId || "";
+    var q = qInput.value.trim();
+    if(targetDoc && q.length < 2){
+      var dlScoped = lawById(targetDoc);
+      ftResults.innerHTML = dlScoped
+        ? '<div class="result"><strong>' + esc(dlScoped.title) + '</strong><br/>Type a keyword above to search inside this document, or open it directly.<div style="margin-top:.6rem"><button class="btn btn-primary btn-sm" data-open="' + esc(targetDoc) + '">Open document</button> ' + (dlScoped.file ? '<a class="btn btn-secondary btn-sm" href="' + esc(dlScoped.file) + '" download>Download original</a>' : '') + '</div></div>'
+        : "";
+      ftResults.querySelectorAll("[data-open]").forEach(function(b){ b.addEventListener("click", function(){ openDoc(b.dataset.open); }); });
+      statusEl.textContent = dlScoped ? ("Scoped to: " + dlScoped.title) : "";
+      renderCards();
+      return;
+    }
+    if(q.length < 2){ ftResults.innerHTML = ""; statusEl.textContent = ""; setSearchBusy(false); renderCards(); return; }
+    if(targetDoc){
+      var dl2 = lawById(targetDoc);
       if(dl2 && !dl2.textAvailable){
+        setSearchBusy(false);
         renderCards();
-        ftResults.innerHTML = '<div class="result"><strong>“'+esc(dl2.title)+'” is a scanned copy (image pages, no text layer). Full-text search is not available for this document.</strong><br/>Open it in the viewer and read it directly:<div style="margin-top:.6rem"><button class="btn btn-primary btn-sm" data-open="'+esc(onlyDoc)+'">Open document</button> <a class="btn btn-secondary btn-sm" href="'+dl2.file+'" download>Download original</a></div></div>';
+        ftResults.innerHTML = '<div class="result"><strong>“'+esc(dl2.title)+'” is a scanned copy (image pages, no text layer). Full-text search is not available for this document.</strong><br/>Open it in the viewer and read it directly:<div style="margin-top:.6rem"><button class="btn btn-primary btn-sm" data-open="'+esc(targetDoc)+'">Open document</button> <a class="btn btn-secondary btn-sm" href="'+esc(dl2.file)+'" download>Download original</a></div></div>';
         ftResults.querySelectorAll("[data-open]").forEach(function(b){ b.addEventListener("click", function(){ openDoc(b.dataset.open); }); });
         statusEl.textContent = "";
         return;
       }
     }
-    var docs = onlyDoc ? [onlyDoc] : (window.RA_LAWS||[]).filter(function(l){ return l.textFile; }).map(function(l){ return l.id; });
-    statusEl.textContent = "Loading document text… (first search downloads the indexes, then it works offline)";
+    var docs = targetDoc ? [targetDoc] : (window.RA_LAWS||[]).filter(function(l){ return l.textFile; }).map(function(l){ return l.id; });
+    var myToken = ++searchToken;
+    setSearchBusy(true);
+    statusEl.textContent = "Loading document text & searching…";
     ensureText(docs, function(failed){
+      if(myToken !== searchToken) return;
+      setSearchBusy(false);
       statusEl.textContent = "";
       var warn = (failed && failed.length)
-        ? '<div class="result">Could not load the text index for: '+failed.map(esc).join(", ")+'. The original files still open in the viewer.</div>'
+        ? '<div class="result">Could not load the text index for: '+failed.map(esc).join(", ")+'. The original files still open in the viewer. <button type="button" class="btn btn-outline btn-sm" id="retryTextLoadBtn">Retry loading text index</button></div>'
         : "";
       var all = searchDocs(docs, q, 4);
       /* try section variants if phrase found nothing */
@@ -455,7 +563,9 @@
       }
       renderCards();
       if(!all.length){
-        ftResults.innerHTML = warn + '<div class="result"><strong>No match for "'+esc(q)+'" inside the searchable documents.</strong><br/>Tips: try fewer words, a section reference like <em>Section 35</em>, or remember that two supplied files are <em>scanned</em> (ACJA 2015 and National Policy on Education); open them in the viewer to read them directly. <a class="link" href="search.html?q='+encodeURIComponent(q)+'">Search the whole site →</a></div>';
+        ftResults.innerHTML = warn + '<div class="result"><strong>No match for "'+esc(q)+'" inside the searchable documents.</strong><br/>Tips: try fewer words, a section reference like <em>Section 35</em>, or remember that two supplied files are <em>scanned</em> (ACJA 2015 and National Policy on Education); open them in the viewer to read them directly. <a class="link" href="search.html?q='+encodeURIComponent(q)+'&stay=1">Search the whole site →</a></div>';
+        var retryBtn1 = document.getElementById("retryTextLoadBtn");
+        if(retryBtn1) retryBtn1.addEventListener("click", function(){ runFullText(targetDoc || undefined); });
         return;
       }
       var totalHits = all.reduce(function(n,x){ return n + x.hits.length; }, 0);
@@ -469,6 +579,8 @@
               + '<a class="btn btn-secondary btn-sm" href="'+(l?l.file:"#")+'" download>Download</a></div>';
       });
       ftResults.innerHTML = html;
+      var retryBtn2 = document.getElementById("retryTextLoadBtn");
+      if(retryBtn2) retryBtn2.addEventListener("click", function(){ runFullText(targetDoc || undefined); });
       ftResults.querySelectorAll("[data-open]").forEach(function(b){ b.addEventListener("click", function(){ openDoc(b.dataset.open); }); });
       ftResults.querySelectorAll(".snippet").forEach(function(sn){
         function go(){ openDoc(sn.dataset.doc, parseInt(sn.dataset.page, 10)); }
@@ -479,16 +591,33 @@
     });
   }
 
-  document.getElementById("lawSearchBtn").addEventListener("click", function(){ runFullText(); });
-  qInput.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); runFullText(); } });
+  if(searchBtn) searchBtn.addEventListener("click", function(){ runFullText(); });
+  qInput.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); if(debounceTimer) clearTimeout(debounceTimer); runFullText(); } });
 
-  /* filter-only inputs (category/type) re-render cards; a keyword query also re-runs full text on Enter/button */
   [catSel, typeSel].forEach(function(el){ el.addEventListener("change", renderCards); });
-  qInput.addEventListener("input", renderCards);
+  qInput.addEventListener("input", function(){
+    if(debounceTimer) clearTimeout(debounceTimer);
+    var v = qInput.value.trim();
+    if(v.length < 2){
+      isSearchingText = false;
+      ftResults.innerHTML = "";
+      statusEl.textContent = "";
+      renderCards();
+      return;
+    }
+    isSearchingText = true;
+    statusEl.textContent = "Searching inside legal documents…";
+    debounceTimer = setTimeout(function(){
+      runFullText();
+    }, 300);
+  });
 
   /* deep-link: ?doc=id&q=text */
-  if(initialDoc){ var dl = lawById(initialDoc); if(dl) qInput.value = initialQ || dl.title; }
-  else if(initialQ){ qInput.value = initialQ; }
+  if(initialDoc){
+    activeDocId = initialDoc;
+    updateScopeBar();
+  }
+  if(initialQ){ qInput.value = initialQ; }
   renderCards();
   if(initialQ || initialDoc){ runFullText(initialDoc || undefined); }
 })();
