@@ -1,12 +1,14 @@
 /**
  * RightAware Indigenous Citation & Numeral Normalizer
  * File: supabase/functions/synthesize-indigenous-speech/citation-normalizer.ts
- * 
+ *
  * Expands Nigerian statutory citations and Arabic numerals into authentic
  * spoken phonetics for Naija Speech and Langa TTS models.
  */
 
-export const STATUTORY_SPOKEN_MAP: Record<string, Record<"yo" | "ig" | "ha", string>> = {
+export type IndigenousLang = "yo" | "ig" | "ha";
+
+export const STATUTORY_SPOKEN_MAP: Record<string, Record<IndigenousLang, string>> = {
   "1999 Constitution": {
     yo: "Iwe Ofin Naijiria",
     ig: "Iwu Ala Nigeria",
@@ -34,7 +36,7 @@ export const STATUTORY_SPOKEN_MAP: Record<string, Record<"yo" | "ig" | "ha", str
   },
 };
 
-export const SECTION_LABEL_MAP = {
+export const SECTION_LABEL_MAP: Record<IndigenousLang, { section: string; subsection: string; inStatute: string }> = {
   yo: {
     section: "Abala",
     subsection: "ẹsẹ",
@@ -50,15 +52,15 @@ export const SECTION_LABEL_MAP = {
     subsection: "karamin sashi na",
     inStatute: "a cikin",
   },
-} as const;
+};
 
-const DIGIT_WORDS: Record<"yo" | "ig" | "ha", string[]> = {
+const DIGIT_WORDS: Record<IndigenousLang, readonly string[]> = {
   yo: ["odo", "oókan", "eéjì", "ẹ́ẹ́ta", "ẹ́ẹ̀rin", "aárùn-ún", "ẹ́ẹ̀fà", "eéje", "ẹ́ẹ̀jọ", "ẹ́ẹ̀sán"],
   ig: ["efu", "otu", "abụọ", "atọ", "anọ", "ise", "isii", "asaa", "asatọ", "itoolu"],
   ha: ["sifili", "ɗaya", "biyu", "uku", "huɗu", "biyar", "shida", "bakwai", "takwas", "tara"],
 };
 
-export const NUMBERS_1_TO_50: Record<"yo" | "ig" | "ha", Record<number, string>> = {
+export const NUMBERS_1_TO_50: Record<IndigenousLang, Record<number, string>> = {
   yo: {
     1: "oókan", 2: "eéjì", 3: "ẹ́ẹ́ta", 4: "ẹ́ẹ̀rin", 5: "aárùn-ún",
     6: "ẹ́ẹ̀fà", 7: "eéje", 8: "ẹ́ẹ̀jọ", 9: "ẹ́ẹ̀sán", 10: "mẹ́wàá",
@@ -97,22 +99,161 @@ export const NUMBERS_1_TO_50: Record<"yo" | "ig" | "ha", Record<number, string>>
   },
 };
 
+const HA_TENS: Record<number, string> = {
+  10: "goma", 20: "ashirin", 30: "talatin", 40: "arba'in", 50: "hamsin",
+  60: "sittin", 70: "saba'in", 80: "tamanin", 90: "casa'in",
+};
+
+const YO_ADD_PREFIX: Record<number, string> = {
+  1: "oókànlé", 2: "eéjìlé", 3: "ẹ́ẹ́tàlé", 4: "ẹ́ẹ̀rìnlé",
+};
+
+const YO_SUB_PREFIX: Record<number, string> = {
+  5: "márùndín", 6: "ẹ́rìndín", 7: "eétàdín", 8: "eéjìdín", 9: "oókàndín",
+};
+
+const YO_DECADES: Record<number, { base: string; suffix: string }> = {
+  50: { base: "àádọ́ta", suffix: "láàdọ́ta" },
+  60: { base: "ọgọ́ta", suffix: "lọ́gọ́ta" },
+  70: { base: "àádọ́rin", suffix: "láàdọ́rin" },
+  80: { base: "ọgọ́rin", suffix: "lọ́gọ́rin" },
+  90: { base: "àádọ́rùn-ún", suffix: "láàdọ́rùn-ún" },
+  100: { base: "ọgọ́rùn-ún", suffix: "lọ́gọ́rùn-ún" },
+};
+
+const YO_HUNDREDS: Record<number, string> = {
+  1: "ọgọ́rùn-ún",
+  2: "igba",
+  3: "ọ̀ọ́dúnrún",
+  4: "irínwó",
+  5: "ẹ̀ẹ́dẹ́gbẹ̀ta",
+  6: "ẹgbẹ̀ta",
+  7: "ẹ̀ẹ́dẹ́gbẹ̀rin",
+  8: "ẹgbẹ̀rin",
+  9: "ẹ̀ẹ́dẹ́gbẹ̀rún",
+};
+
+function yorubaUnder100(n: number): string {
+  if (n === 0) return DIGIT_WORDS.yo[0];
+  if (Object.hasOwn(NUMBERS_1_TO_50.yo, n)) return NUMBERS_1_TO_50.yo[n];
+  if (n === 100) return YO_DECADES[100].base;
+
+  const rem = n % 10;
+  const floorTen = Math.floor(n / 10) * 10;
+  if (rem === 0 && Object.hasOwn(YO_DECADES, floorTen)) {
+    return YO_DECADES[floorTen].base;
+  }
+  if (rem >= 1 && rem <= 4 && Object.hasOwn(YO_DECADES, floorTen)) {
+    return `${YO_ADD_PREFIX[rem]}${YO_DECADES[floorTen].suffix}`;
+  }
+  const nextTen = floorTen + 10;
+  if (rem >= 5 && rem <= 9 && Object.hasOwn(YO_DECADES, nextTen)) {
+    return `${YO_SUB_PREFIX[rem]}${YO_DECADES[nextTen].suffix}`;
+  }
+  return DIGIT_WORDS.yo[n] || String(n);
+}
+
 /**
- * Converts an integer into spoken indigenous words.
- * Uses exact 1–50 tables; falls back to digit-by-digit words for n > 50.
+ * Converts a non-negative integer into spoken indigenous words.
+ * Supports full spoken words for 0-999 across yo/ig/ha and digit-by-digit for >= 1000.
  */
-export function numberToIndigenousWords(n: number, lang: "yo" | "ig" | "ha"): string {
-  if (NUMBERS_1_TO_50[lang] && NUMBERS_1_TO_50[lang][n]) {
-    return NUMBERS_1_TO_50[lang][n];
+export function numberToIndigenousWords(n: number, lang: IndigenousLang): string {
+  const safeLang: IndigenousLang = Object.hasOwn(SECTION_LABEL_MAP, lang) ? lang : "yo";
+  const digits = DIGIT_WORDS[safeLang];
+
+  if (!Number.isInteger(n) || n < 0) {
+    return String(n)
+      .split("")
+      .map((d) => {
+        const idx = parseInt(d, 10);
+        return !isNaN(idx) && digits[idx] ? digits[idx] : d;
+      })
+      .join(" ");
+  }
+
+  if (n === 0) return digits[0];
+
+  if (Object.hasOwn(NUMBERS_1_TO_50[safeLang], n)) {
+    return NUMBERS_1_TO_50[safeLang][n];
+  }
+
+  if (n < 1000) {
+    const hundreds = Math.floor(n / 100);
+    const rem = n % 100;
+
+    if (safeLang === "yo") {
+      if (hundreds === 0) return yorubaUnder100(rem);
+      const base = YO_HUNDREDS[hundreds] || `ọgọ́rùn-ún ${digits[hundreds]}`;
+      return rem === 0 ? base : `${base} ó lé ${yorubaUnder100(rem)}`;
+    }
+
+    if (safeLang === "ig") {
+      if (hundreds === 0) {
+        const tenWord = digits[Math.floor(rem / 10)];
+        const unit = rem % 10;
+        const tenPhrase = `iri ${tenWord}`;
+        return unit === 0 ? tenPhrase : `${tenPhrase} na ${digits[unit]}`;
+      }
+      const hundredPhrase = hundreds === 1 ? "otu narị" : `narị ${digits[hundreds]}`;
+      return rem === 0 ? hundredPhrase : `${hundredPhrase} na ${numberToIndigenousWords(rem, "ig")}`;
+    }
+
+    // ha
+    if (hundreds === 0) {
+      const floorTen = Math.floor(rem / 10) * 10;
+      const unit = rem % 10;
+      const tenPhrase = HA_TENS[floorTen] || String(floorTen);
+      return unit === 0 ? tenPhrase : `${tenPhrase} da ${digits[unit]}`;
+    }
+    const hundredPhrase = hundreds === 1 ? "ɗari" : `ɗari ${digits[hundreds]}`;
+    return rem === 0 ? hundredPhrase : `${hundredPhrase} da ${numberToIndigenousWords(rem, "ha")}`;
   }
 
   return String(n)
     .split("")
     .map((d) => {
       const idx = parseInt(d, 10);
-      return !isNaN(idx) ? DIGIT_WORDS[lang][idx] : d;
+      return !isNaN(idx) && digits[idx] ? digits[idx] : d;
     })
     .join(" ");
+}
+
+function lookupSpokenStatute(statuteRaw: string, lang: IndigenousLang): string {
+  const clean = statuteRaw.trim();
+  if (!clean) return clean;
+  if (Object.hasOwn(STATUTORY_SPOKEN_MAP, clean)) {
+    const entry = STATUTORY_SPOKEN_MAP[clean];
+    if (Object.hasOwn(entry, lang)) return entry[lang];
+  }
+  const lower = clean.toLowerCase();
+  for (const key of Object.keys(STATUTORY_SPOKEN_MAP)) {
+    if (key.toLowerCase() === lower) {
+      const entry = STATUTORY_SPOKEN_MAP[key];
+      if (Object.hasOwn(entry, lang)) return entry[lang];
+    }
+  }
+  return clean;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const KNOWN_STATUTES_PATTERN = Object.keys(STATUTORY_SPOKEN_MAP)
+  .sort((a, b) => b.length - a.length)
+  .map(escapeRegExp)
+  .join("|");
+
+function expandSubsection(subSectionStr: string, lang: IndigenousLang): string {
+  const trimmed = subSectionStr.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return numberToIndigenousWords(parseInt(trimmed, 10), lang);
+  }
+  const mixed = /^(\d+)([a-zA-Z]+)$/.exec(trimmed);
+  if (mixed) {
+    return `${numberToIndigenousWords(parseInt(mixed[1], 10), lang)} ${mixed[2]}`;
+  }
+  return trimmed;
 }
 
 /**
@@ -128,41 +269,94 @@ export function stripDiacriticsForNaijaSpeech(str: string): string {
 }
 
 /**
+ * Non-greedy citation expansion for English TTS (preserves unbracketed trailing prose).
+ */
+export function normalizeEnglishCitationsForTTS(rawText: string): string {
+  if (!rawText) return "";
+
+  let out = rawText.replace(
+    /\[(?:Section|S\.)\s*(\d+)(?:\(([a-zA-Z0-9]+)\))?,\s*([^\]\n]+)\]/gi,
+    (_, sec: string, sub: string | undefined, stat: string) => {
+      return `Section ${sec}${sub ? ` subsection ${sub}` : ""} of the ${stat.trim()}`;
+    }
+  );
+
+  if (KNOWN_STATUTES_PATTERN) {
+    const unbracketedKnownRe = new RegExp(
+      `(?:Section|S\\.)\\s*(\\d+)(?:\\(([a-zA-Z0-9]+)\\))?(?:\\s*,\\s*|\\s+of\\s+(?:the\\s+)?)(${KNOWN_STATUTES_PATTERN})\\b`,
+      "gi"
+    );
+    out = out.replace(
+      unbracketedKnownRe,
+      (_, sec: string, sub: string | undefined, stat: string) => {
+        return `Section ${sec}${sub ? ` subsection ${sub}` : ""} of the ${stat.trim()}`;
+      }
+    );
+  }
+
+  out = out.replace(
+    /(?:Section|S\.)\s*(\d+)(?:\(([a-zA-Z0-9]+)\))?/gi,
+    (_, sec: string, sub: string | undefined) => `Section ${sec}${sub ? ` subsection ${sub}` : ""}`
+  );
+
+  return out.replace(/[\[\]\(\)]/g, "").replace(/\s+/g, " ").trim();
+}
+
+/**
  * Deterministically normalizes statutory citations and standalone numbers before TTS synthesis.
  */
 export function normalizeCitationsForTTS(
   rawText: string,
-  lang: "yo" | "ig" | "ha",
+  lang: IndigenousLang,
   stripToneMarks = false
 ): string {
   if (!rawText) return "";
-  const labels = SECTION_LABEL_MAP[lang] || SECTION_LABEL_MAP.yo;
+  const safeLang: IndigenousLang = Object.hasOwn(SECTION_LABEL_MAP, lang) ? lang : "yo";
+  const labels = SECTION_LABEL_MAP[safeLang];
 
-  // 1. Match and expand structured legal citations: [Section 35(1), 1999 Constitution]
-  const citationRegex = /\[?(?:Section|S\.)\s*(\d+)(?:\(([a-zA-Z0-9]+)\))?,\s*([^\]\n]+)\]?/gi;
-
-  let normalized = rawText.replace(citationRegex, (_, sectionStr, subSectionStr, statuteRaw) => {
+  const formatPhrase = (sectionStr: string, subSectionStr?: string, statuteRaw?: string): string => {
     const secNum = parseInt(sectionStr, 10);
-    const spokenSec = !isNaN(secNum) ? numberToIndigenousWords(secNum, lang) : sectionStr;
-
-    const statuteClean = statuteRaw.trim();
-    const spokenStatute = STATUTORY_SPOKEN_MAP[statuteClean]?.[lang] || statuteClean;
+    const spokenSec = !isNaN(secNum) ? numberToIndigenousWords(secNum, safeLang) : sectionStr;
 
     let phrase = `${labels.section} ${spokenSec}`;
-
     if (subSectionStr) {
-      const subNum = parseInt(subSectionStr, 10);
-      const spokenSub = !isNaN(subNum) ? numberToIndigenousWords(subNum, lang) : subSectionStr;
-      phrase += ` ${labels.subsection} ${spokenSub}`;
+      phrase += ` ${labels.subsection} ${expandSubsection(subSectionStr, safeLang)}`;
     }
+    if (statuteRaw && statuteRaw.trim()) {
+      const spokenStatute = lookupSpokenStatute(statuteRaw, safeLang);
+      phrase += ` ${labels.inStatute} ${spokenStatute}`;
+    }
+    return phrase;
+  };
 
-    return `${phrase} ${labels.inStatute} ${spokenStatute}`;
-  });
+  // 1a. Bracketed structured citations: [Section 35(1), 1999 Constitution]
+  let normalized = rawText.replace(
+    /\[(?:Section|S\.)\s*(\d+)(?:\(([a-zA-Z0-9]+)\))?,\s*([^\]\n]+)\]/gi,
+    (_, sec: string, sub: string | undefined, stat: string) => formatPhrase(sec, sub, stat)
+  );
 
-  // 2. Expand remaining standalone 1-2 digit numbers (e.g. "24 hours" -> "ẹ́ẹ̀rìnlélógún hours")
-  normalized = normalized.replace(/\b(\d{1,2})\b/g, (_, numStr) => {
+  // 1b. Unbracketed citations paired with a known statute name
+  if (KNOWN_STATUTES_PATTERN) {
+    const unbracketedKnownRe = new RegExp(
+      `(?:Section|S\\.)\\s*(\\d+)(?:\\(([a-zA-Z0-9]+)\\))?(?:\\s*,\\s*|\\s+of\\s+(?:the\\s+)?)(${KNOWN_STATUTES_PATTERN})\\b`,
+      "gi"
+    );
+    normalized = normalized.replace(
+      unbracketedKnownRe,
+      (_, sec: string, sub: string | undefined, stat: string) => formatPhrase(sec, sub, stat)
+    );
+  }
+
+  // 1c. Standalone unbracketed Section references (leave trailing sentence prose intact)
+  normalized = normalized.replace(
+    /(?:Section|S\.)\s*(\d+)(?:\(([a-zA-Z0-9]+)\))?/gi,
+    (_, sec: string, sub: string | undefined) => formatPhrase(sec, sub)
+  );
+
+  // 2. Expand remaining standalone 1-3 digit numbers (0-999) without corrupting 4-digit years or phone numbers
+  normalized = normalized.replace(/\b(\d{1,3})\b/g, (_, numStr: string) => {
     const num = parseInt(numStr, 10);
-    return !isNaN(num) ? numberToIndigenousWords(num, lang) : numStr;
+    return !isNaN(num) ? numberToIndigenousWords(num, safeLang) : numStr;
   });
 
   // 3. Strip remaining bracket artifacts and collapse redundant whitespace
@@ -175,4 +369,3 @@ export function normalizeCitationsForTTS(
 
   return normalized;
 }
-

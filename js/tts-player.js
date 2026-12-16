@@ -1,8 +1,8 @@
 /* =========================================================================
    RIGHTAWARE ZERO-TRUST TTS AUDIO PLAYER (js/tts-player.js)
-   Single-responsibility audio controller with mutation locks, active memory
-   cache, mobile autoplay preservation, localized state dictionaries,
-   Web Speech fallback for en/pcm, and race-safe abort controllers.
+   Single-responsibility audio controller with monotonic playback sequence
+   guards, bounded memory cache, mobile autoplay preservation, optional
+   validated JWT attachment, and native Web Speech fallback for en/pcm.
    ========================================================================= */
 
 (function (window) {
@@ -13,11 +13,11 @@
   var activeAbortController = null;
   var activeUtterance = null;
   var errorTimeoutId = null;
+  var playbackSeq = 0;
 
-  // Active in-memory cache: "lang:normalizedText" -> audioUrl (0-network replay)
+  var MAX_MEMORY_CACHE = 25;
   var audioMemoryCache = new Map();
 
-  // Localized UI strings for all player states
   var UI_STRINGS = {
     en: {
       listen: "Listen",
@@ -67,7 +67,17 @@
   };
 
   function getStrings(lang) {
-    return UI_STRINGS[lang] || UI_STRINGS.en;
+    return Object.prototype.hasOwnProperty.call(UI_STRINGS, lang) ? UI_STRINGS[lang] : UI_STRINGS.en;
+  }
+
+  function cacheSet(key, url) {
+    if (audioMemoryCache.has(key)) audioMemoryCache.delete(key);
+    while (audioMemoryCache.size >= MAX_MEMORY_CACHE) {
+      var oldest = audioMemoryCache.keys().next().value;
+      if (oldest === undefined) break;
+      audioMemoryCache.delete(oldest);
+    }
+    audioMemoryCache.set(key, url);
   }
 
   function clearPendingErrorTimer() {
@@ -87,28 +97,26 @@
   }
 
   function stopCurrentAudio() {
-    // 1. Clear any active error badge timers to avoid resetting new button states
+    playbackSeq++;
     clearPendingErrorTimer();
 
-    // 2. Abort in-flight fetch immediately
     if (activeAbortController) {
       try { activeAbortController.abort(); } catch (_) {}
       activeAbortController = null;
     }
 
-    // 3. Cancel any active Web Speech API utterance
     stopBrowserSpeech();
 
-    // 4. Pause and disconnect current HTML5 Audio
     if (currentAudio) {
       try {
+        currentAudio.onended = null;
+        currentAudio.onerror = null;
         currentAudio.pause();
         currentAudio.currentTime = 0;
       } catch (_) {}
       currentAudio = null;
     }
 
-    // 5. Reset button UI
     if (currentButton) {
       resetButtonUI(currentButton);
       currentButton = null;
@@ -122,7 +130,9 @@
     var lang = btn.getAttribute("data-lang") || "en";
     var str = getStrings(lang);
     btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>'
-      + '<span>' + str.listen + '</span>';
+      + '<span></span>';
+    var sp = btn.querySelector("span");
+    if (sp) sp.textContent = str.listen;
   }
 
   function setPlayingUI(btn, isBrowserVoice) {
@@ -135,19 +145,22 @@
     var str = getStrings(lang);
     var label = isBrowserVoice ? str.stopBrowser : str.stop;
     btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>'
-      + '<span>' + label + '</span>';
+      + '<span></span>';
+    var sp = btn.querySelector("span");
+    if (sp) sp.textContent = label;
   }
 
   function setLoadingUI(btn) {
     clearPendingErrorTimer();
-    btn.disabled = true; // Mutation lock against double-clicks
+    btn.disabled = true;
     btn.setAttribute("aria-busy", "true");
     btn.classList.remove("ra-tts-error", "ra-tts-playing");
     btn.classList.add("ra-tts-loading");
     var lang = btn.getAttribute("data-lang") || "en";
     var str = getStrings(lang);
-    btn.innerHTML = '<span class="ra-tts-spinner" aria-hidden="true"></span>'
-      + '<span>' + str.loading + '</span>';
+    btn.innerHTML = '<span class="ra-tts-spinner" aria-hidden="true"></span><span></span>';
+    var spans = btn.querySelectorAll("span");
+    if (spans[1]) spans[1].textContent = str.loading;
   }
 
   function showErrorUI(btn, customMessage, persistent) {
@@ -158,7 +171,10 @@
     btn.classList.add("ra-tts-error");
     var lang = btn.getAttribute("data-lang") || "en";
     var str = getStrings(lang);
-    btn.innerHTML = '<span>' + (customMessage || str.retryError || str.error) + '</span>';
+    var sp = document.createElement("span");
+    sp.textContent = String(customMessage || str.retryError || str.error);
+    while (btn.firstChild) btn.removeChild(btn.firstChild);
+    btn.appendChild(sp);
 
     if (!persistent) {
       errorTimeoutId = setTimeout(function () {
@@ -206,18 +222,22 @@
     }
   }
 
-  function playAudioStream(audioUrl, btn, lang, rawText) {
+  function playAudioStream(audioUrl, btn, lang, rawText, cacheKey, mySeq) {
+    if (mySeq !== playbackSeq) return;
     var str = getStrings(lang);
     var audio = new Audio(audioUrl);
     currentAudio = audio;
 
     audio.onended = function () {
+      if (mySeq !== playbackSeq || currentAudio !== audio) return;
       resetButtonUI(btn);
       currentAudio = null;
       currentButton = null;
     };
 
     audio.onerror = function () {
+      if (mySeq !== playbackSeq || currentAudio !== audio) return;
+      if (cacheKey) audioMemoryCache.delete(cacheKey);
       currentAudio = null;
       if (!tryBrowserSpeechFallback(btn, rawText, lang)) {
         showErrorUI(btn, str.retryError, true);
@@ -225,23 +245,28 @@
       }
     };
 
-    // Mobile Autoplay Activation Defense:
-    // Attempt playback immediately. If the user-gesture token expired during network fetch,
-    // transition cleanly to a localized "Tap to Play" prompt without discarding the primed audio object!
     var playPromise = audio.play();
     if (playPromise !== undefined) {
       playPromise
         .then(function () {
+          if (mySeq !== playbackSeq || currentAudio !== audio) {
+            try { audio.pause(); } catch (_) {}
+            return;
+          }
           setPlayingUI(btn, false);
         })
         .catch(function (e) {
+          if (mySeq !== playbackSeq || currentAudio !== audio) return;
           if (e && e.name === "NotAllowedError") {
             btn.disabled = false;
             btn.removeAttribute("aria-busy");
             btn.classList.remove("ra-tts-loading");
-            btn.innerHTML = '<span>' + str.tapToPlay + '</span>';
-            // Audio remains primed on currentAudio; subsequent user click plays immediately!
+            var sp = document.createElement("span");
+            sp.textContent = str.tapToPlay;
+            while (btn.firstChild) btn.removeChild(btn.firstChild);
+            btn.appendChild(sp);
           } else {
+            if (cacheKey) audioMemoryCache.delete(cacheKey);
             currentAudio = null;
             if (!tryBrowserSpeechFallback(btn, rawText, lang)) {
               showErrorUI(btn, str.retryError, true);
@@ -254,31 +279,74 @@
     }
   }
 
+  function parseJwtExpMs(tok) {
+    try {
+      var parts = tok.split(".");
+      if (parts.length !== 3 || typeof atob !== "function") return null;
+      var b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      var payload = JSON.parse(atob(b64));
+      if (payload && payload.exp != null) {
+        var expMs = Number(payload.exp) * 1000;
+        return isNaN(expMs) ? null : expMs;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async function getValidBearerToken() {
+    try {
+      if (!window.RA_SUPA || !RA_SUPA.ready || !RA_SUPA.client || !RA_SUPA.client.auth || typeof RA_SUPA.client.auth.getSession !== "function") {
+        return null;
+      }
+      var res = await RA_SUPA.client.auth.getSession();
+      var sess = res && res.data && res.data.session;
+      var tok = sess && typeof sess.access_token === "string" ? sess.access_token.trim() : "";
+      if (!tok || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(tok)) {
+        return null;
+      }
+      var expMs = (sess.expires_at != null && !isNaN(Number(sess.expires_at)))
+        ? Number(sess.expires_at) * 1000
+        : parseJwtExpMs(tok);
+      if (expMs != null && expMs <= Date.now() + 15000) {
+        return null;
+      }
+      return tok;
+    } catch (_) {
+      return null;
+    }
+  }
+
   var TTSPlayer = {
     stop: stopCurrentAudio,
+    clearCache: function () { audioMemoryCache.clear(); },
     play: async function (btn, text, language, voiceId) {
       if (!btn || !text || !language) return;
 
       var lang = (language || "en").toLowerCase();
       var str = getStrings(lang);
-      var cacheKey = lang + ":" + text.trim();
+      var requestLang = lang === "pcm" ? "en" : lang;
+      var requestVoice = voiceId || (lang === "pcm" ? "idera" : undefined);
+      var cacheKey = lang + ":" + (requestVoice || "default") + ":" + text.trim();
 
-      // Toggle action: Clicking active browser-speech button stops playback
       if (currentButton === btn && activeUtterance) {
         stopCurrentAudio();
         return;
       }
 
-      // Toggle action: Clicking playing HTML5 audio button stops playback
       if (currentButton === btn && currentAudio) {
         if (!currentAudio.paused) {
           stopCurrentAudio();
           return;
         } else {
-          // If paused or waiting in tapToPlay state, resume directly
-          currentAudio.play().then(function () {
-            setPlayingUI(btn, false);
+          var resumeSeq = playbackSeq;
+          var resumeAudio = currentAudio;
+          resumeAudio.play().then(function () {
+            if (resumeSeq === playbackSeq && currentAudio === resumeAudio) {
+              setPlayingUI(btn, false);
+            }
           }).catch(function () {
+            if (resumeSeq !== playbackSeq || currentAudio !== resumeAudio) return;
             if (!tryBrowserSpeechFallback(btn, text, lang)) {
               showErrorUI(btn, str.retryError, true);
             }
@@ -287,67 +355,72 @@
         }
       }
 
-      // Stop any other active playback or in-flight fetch across the page
       stopCurrentAudio();
-
+      var mySeq = ++playbackSeq;
       currentButton = btn;
 
-      // 1. ACTIVE CACHE CHECK: Zero-network replay
       if (audioMemoryCache.has(cacheKey)) {
         var cachedUrl = audioMemoryCache.get(cacheKey);
-        playAudioStream(cachedUrl, btn, lang, text);
+        playAudioStream(cachedUrl, btn, lang, text, cacheKey, mySeq);
         return;
       }
 
-      // 2. NETWORK PATH: Lock UI and initiate fetch with AbortController
       setLoadingUI(btn);
-      var ctrl = new AbortController();
+      var ctrl = typeof AbortController === "function" ? new AbortController() : null;
       activeAbortController = ctrl;
-      var fetchTimer = setTimeout(function () {
+      var fetchTimer = ctrl ? setTimeout(function () {
         try { ctrl.abort(); } catch (_) {}
-      }, 22000);
+      }, 22000) : null;
 
       try {
         var endpoint = (window.RA_CONFIG && RA_CONFIG.TTS_ENDPOINT) || "/api/ai/tts";
+        var bearerToken = await getValidBearerToken();
+        if (mySeq !== playbackSeq) return;
 
-        // Map pcm to Nigerian English voice (idera) for speech synthesis
-        var requestLang = lang === "pcm" ? "en" : lang;
-        var requestVoice = voiceId || (lang === "pcm" ? "idera" : undefined);
+        var sendRequest = async function (tok) {
+          var hdrs = { "Content-Type": "application/json" };
+          if (tok) hdrs["Authorization"] = "Bearer " + tok;
+          return fetch(endpoint, {
+            method: "POST",
+            headers: hdrs,
+            signal: ctrl ? ctrl.signal : undefined,
+            body: JSON.stringify({
+              text: text,
+              language: requestLang,
+              voice_id: requestVoice
+            })
+          });
+        };
 
-        var res = await fetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: ctrl.signal,
-          body: JSON.stringify({
-            text: text,
-            language: requestLang,
-            voice_id: requestVoice
-          })
-        });
+        var res = await sendRequest(bearerToken);
+        if (mySeq !== playbackSeq) return;
 
-        clearTimeout(fetchTimer);
+        // If a cached/stale JWT got 401 from /api/ai/tts, retry once as anonymous public caller
+        if (res && res.status === 401 && bearerToken) {
+          res = await sendRequest(null);
+          if (mySeq !== playbackSeq) return;
+        }
 
-        if (!res.ok) {
-          throw new Error("HTTP " + res.status);
+        if (fetchTimer) clearTimeout(fetchTimer);
+
+        if (!res || !res.ok) {
+          throw new Error("HTTP " + (res ? res.status : "error"));
         }
 
         var data = await res.json();
+        if (mySeq !== playbackSeq) return;
+
         if (!data || !data.audio_url) {
           throw new Error("Missing audio_url");
         }
 
-        // Cache the verified audio URL in local page memory
-        audioMemoryCache.set(cacheKey, data.audio_url);
-
-        // Reset abort controller reference as request completed
+        cacheSet(cacheKey, data.audio_url);
         if (activeAbortController === ctrl) activeAbortController = null;
 
-        // Play the stream
-        playAudioStream(data.audio_url, btn, lang, text);
-
+        playAudioStream(data.audio_url, btn, lang, text, cacheKey, mySeq);
       } catch (err) {
-        clearTimeout(fetchTimer);
-        // If aborted by user switching buttons/languages (activeAbortController cleared in stopCurrentAudio)
+        if (fetchTimer) clearTimeout(fetchTimer);
+        if (mySeq !== playbackSeq) return;
         if (err && err.name === "AbortError" && activeAbortController !== ctrl) {
           return;
         }
@@ -363,6 +436,12 @@
 
   try {
     document.addEventListener("ra:langchange", stopCurrentAudio);
+    document.addEventListener("ra:auth-change", function (ev) {
+      if (ev && ev.detail && ev.detail.signedOut) {
+        stopCurrentAudio();
+        audioMemoryCache.clear();
+      }
+    });
   } catch (_) {}
 
   window.RA_TTS_PLAYER = TTSPlayer;

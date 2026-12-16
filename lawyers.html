@@ -198,25 +198,72 @@
   /* ---- live directory: admin-approved professionals (only is_demo=false AND
      verification_status='verified' are readable thanks to database RLS) ---- */
   var live=[];
-  function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(m){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]; }); }
+  function el(tag, className, text){
+    var node = document.createElement(tag);
+    if(className) node.className = className;
+    if(text != null) node.textContent = String(text);
+    return node;
+  }
+  function clearEl(node){
+    while(node && node.firstChild) node.removeChild(node.firstChild);
+  }
   function renderLive(){
     var box=document.getElementById("liveBox");
-    if(!live.length){ box.innerHTML=""; return; }
-    box.innerHTML='<div class="section-head" style="margin-bottom:.9rem"><span class="eyebrow">Approved by RightAware</span><h2 style="font-size:1.25rem">Verified professionals</h2><p>Listed here only after an administrator checked the application.</p></div>'
-      +'<div class="cards-grid">'+live.map(function(p){
-        var areas=Array.isArray(p.consultation_options)?p.consultation_options.join(", "):(p.consultation_options||"");
-        var langs=Array.isArray(p.languages)?p.languages.join(", "):(p.languages||"");
-        var rating=(p.rating_avg&&p.ratings_count)?(' • Rating: '+p.rating_avg+' ('+p.ratings_count+')'):'';
-        return '<article class="card lawyer" id="'+p.id+'"><span class="pill-green">VERIFIED LEGAL PROFESSIONAL</span><div class="avatar">'+esc(p.name).charAt(0)+'</div><h3>'+esc(p.name)+'</h3>'
-          +'<small>'+esc(p.location||"")+(p.qualification?' • '+esc(p.qualification):'')+(p.experience_yrs?' • '+esc(p.experience_yrs)+' yrs':'')+rating+'</small>'
-          +(areas?'<p><small>Areas: '+esc(areas)+'</small></p>':'')
-          +(langs?'<p><small>Languages: '+esc(langs)+'</small></p>':'')
-          +(p.availability?'<p><small>Availability: '+esc(p.availability)+'</small></p>':'')
-          +(p.bio?'<p>'+esc(p.bio)+'</p>':'')
-          +(p.fee_note?'<p><small>'+esc(p.fee_note)+'</small></p>':'')
-          +'<div style="display:flex;gap:.5rem;margin-top:.7rem;flex-wrap:wrap"><button class="btn btn-primary btn-sm" data-livereq="'+p.id+'">Request help</button><a class="btn btn-outline btn-sm" href="help.html#report">Report Instead</a></div></article>';
-      }).join("")+'</div>';
-    box.querySelectorAll("[data-livereq]").forEach(function(b){b.addEventListener("click",function(){openReq(b.dataset.livereq);});});
+    if(!box) return;
+    clearEl(box);
+    if(!live.length) return;
+    var head = el("div", "section-head");
+    head.style.marginBottom = ".9rem";
+    head.appendChild(el("span", "eyebrow", "Approved by RightAware"));
+    var h2 = el("h2", null, "Verified professionals");
+    h2.style.fontSize = "1.25rem";
+    head.appendChild(h2);
+    head.appendChild(el("p", null, "Listed here only after an administrator checked the application."));
+    box.appendChild(head);
+
+    var cardsGrid = el("div", "cards-grid");
+    live.forEach(function(p){
+      if(!p) return;
+      var areas=Array.isArray(p.consultation_options)?p.consultation_options.join(", "):(p.consultation_options||"");
+      var langs=Array.isArray(p.languages)?p.languages.join(", "):(p.languages||"");
+      var rating=(p.rating_avg&&p.ratings_count)?("Rating: "+p.rating_avg+" ("+p.ratings_count+")"):"";
+      var card = el("article", "card lawyer");
+      if(p.id) card.id = String(p.id);
+      card.appendChild(el("span", "pill-green", "VERIFIED LEGAL PROFESSIONAL"));
+      var initial = String(p.name||"?").trim().charAt(0) || "?";
+      card.appendChild(el("div", "avatar", initial));
+      card.appendChild(el("h3", null, p.name || ""));
+      var metaParts = [];
+      if(p.location) metaParts.push(String(p.location));
+      if(p.qualification) metaParts.push(String(p.qualification));
+      if(p.experience_yrs) metaParts.push(String(p.experience_yrs) + " yrs");
+      if(rating) metaParts.push(rating);
+      card.appendChild(el("small", null, metaParts.join(" • ")));
+      if(areas){ var pAreas = el("p"); pAreas.appendChild(el("small", null, "Areas: " + areas)); card.appendChild(pAreas); }
+      if(langs){ var pLangs = el("p"); pLangs.appendChild(el("small", null, "Languages: " + langs)); card.appendChild(pLangs); }
+      if(p.availability){ var pAvail = el("p"); pAvail.appendChild(el("small", null, "Availability: " + p.availability)); card.appendChild(pAvail); }
+      if(p.bio) card.appendChild(el("p", null, p.bio));
+      if(p.fee_note){ var pFee = el("p"); pFee.appendChild(el("small", null, p.fee_note)); card.appendChild(pFee); }
+
+      var act = el("div");
+      act.style.cssText = "display:flex;gap:.5rem;margin-top:.7rem;flex-wrap:wrap";
+      var reqBtn = el("button", "btn btn-primary btn-sm", "Request help");
+      reqBtn.type = "button";
+      reqBtn.addEventListener("click", function(){ openReq(p.id); });
+      var repLink = el("a", "btn btn-outline btn-sm", "Report Instead");
+      repLink.href = "help.html#report";
+      act.appendChild(reqBtn);
+      act.appendChild(repLink);
+      card.appendChild(act);
+      cardsGrid.appendChild(card);
+    });
+    box.appendChild(cardsGrid);
+  }
+  function renderLiveError(msg){
+    var box = document.getElementById("liveBox");
+    if(!box) return;
+    clearEl(box);
+    box.appendChild(el("p", "form-note", "The live list of approved professionals could not be loaded right now (" + msg + "). The demo profiles below are shown instead."));
   }
   function loadLive(){
     if(!(window.RA_SUPA&&RA_SUPA.ready&&RA_SUPA.client)){
@@ -232,12 +279,10 @@
       .then(function(r){
         if(r&&!r.error&&r.data&&r.data.length){ live=r.data; renderLive(); return; }
         if(r&&r.error){
-          document.getElementById("liveBox").innerHTML='<p class="form-note">The live list of approved professionals could not be loaded right now ('
-            +esc(r.error.message||"database error")+'). The demo profiles below are shown instead.</p>';
+          renderLiveError(r.error.message||"database error");
         }
       }).catch(function(e){
-        document.getElementById("liveBox").innerHTML='<p class="form-note">The live list of approved professionals could not be loaded right now ('
-          +esc((e&&(e.message||String(e)))||"network problem")+'). The demo profiles below are shown instead.</p>';
+        renderLiveError((e&&(e.message||String(e)))||"network problem");
       });
   }
   loadLive();
@@ -248,22 +293,107 @@
       var okQ=!qv||(l.name+" "+l.practice+" "+l.location+" "+l.tags.join(" ")).toLowerCase().includes(qv);
       return okQ&&(!loc.value||l.location===loc.value)&&(!area.value||l.practice===area.value);
     });
-    grid.innerHTML=list.length?list.map(function(l){
-      var revs = RA_REVIEWS.forProfessional(l.id).map(function(r){
-        return '<div class="rev-item"><strong>'+r.user+'</strong> <small>'+r.rating+'/5'+(r.verifiedInteraction?' • verified interaction':'')+' · '+r.text+'</small><br/><small>'+(r.date||"")+'</small> <button class="link" style="border:none;background:none;cursor:pointer;font-size:.78rem" data-flag="'+l.id+"|"+r.user+"|"+(r.date||"")+'">Report review</button></div>';
-      }).join("");
-      return '<article class="card lawyer rv" id="'+l.id+'"><span class="pill">DEMO</span><div class="avatar">'+l.initials+'</div><h3>'+l.name+'</h3><small>'+l.location+' • '+l.practice+' • '+l.exp+'</small><p>'+l.bio+'</p><p>Rating: '+l.rating+' ('+l.reviews+' demo reviews) • '+l.fee+'</p><div class="rev">'+revs+'</div>'
-      + '<form data-review="'+l.id+'" style="margin-top:.6rem"><div class="form-row"><select data-rate aria-label="Rating"><option value="5">5 stars</option><option value="4">4 stars</option><option value="3">3 stars</option><option value="2">2 stars</option><option value="1">1 star</option></select><input data-text placeholder="Write a review (demo)…" aria-label="Review text"/></div><button class="btn btn-outline btn-sm" type="submit">Submit Review</button> <small class="form-note" data-rout></small></form>'
-      + '<div style="display:flex;gap:.5rem;margin-top:.7rem;flex-wrap:wrap"><button class="btn btn-primary btn-sm" data-req="'+l.id+'">Contact / Request Help</button><a class="btn btn-outline btn-sm" href="help.html#report">Report Instead</a></div></article>';
-    }).join(""):'<div class="result">No demo profiles match. Clear filters and try again.</div>';
-    grid.querySelectorAll("[data-req]").forEach(function(b){b.addEventListener("click",function(){openReq(b.dataset.req);});});
-    grid.querySelectorAll("[data-flag]").forEach(function(b){b.addEventListener("click",function(){var p=b.dataset.flag.split("|");alert(RA_REVIEWS.report(p[0],p[1],p[2]));render();});});
-    grid.querySelectorAll("[data-review]").forEach(function(f){f.addEventListener("submit",function(e){
-      e.preventDefault();
-      var r=RA_REVIEWS.submit(f.dataset.review, f.querySelector("[data-rate]").value, f.querySelector("[data-text]").value);
-      var out=f.querySelector("[data-rout]"); out.textContent=r.ok?r.message:r.error; if(r.ok) render();
-    });});
-    if(location.hash){var t=document.querySelector(location.hash);if(t){t.style.borderColor="var(--green)";}}
+    clearEl(grid);
+    if(!list.length){
+      grid.appendChild(el("div", "result", "No demo profiles match. Clear filters and try again."));
+    } else {
+      list.forEach(function(l){
+        var card = el("article", "card lawyer rv");
+        if(l.id) card.id = String(l.id);
+        card.appendChild(el("span", "pill", "DEMO"));
+        card.appendChild(el("div", "avatar", l.initials || "?"));
+        card.appendChild(el("h3", null, l.name || ""));
+        card.appendChild(el("small", null, [l.location, l.practice, l.exp].filter(Boolean).join(" • ")));
+        card.appendChild(el("p", null, l.bio || ""));
+        card.appendChild(el("p", null, "Rating: " + l.rating + " (" + l.reviews + " demo reviews) • " + l.fee));
+
+        var revWrap = el("div", "rev");
+        RA_REVIEWS.forProfessional(l.id).forEach(function(r){
+          var item = el("div", "rev-item");
+          var userStrong = el("strong", null, r.user || "Anonymous");
+          var summaryText = String(r.rating) + "/5" + (r.verifiedInteraction ? " • verified interaction" : "") + " · " + String(r.text || "");
+          var summarySmall = el("small", null, summaryText);
+          var dateSmall = el("small", null, r.date || "");
+          var flagBtn = el("button", "link", "Report review");
+          flagBtn.type = "button";
+          flagBtn.style.cssText = "border:none;background:none;cursor:pointer;font-size:.78rem";
+          flagBtn.addEventListener("click", function(){
+            alert(RA_REVIEWS.report(l.id, r.user, r.date || ""));
+            render();
+          });
+          item.appendChild(userStrong);
+          item.appendChild(document.createTextNode(" "));
+          item.appendChild(summarySmall);
+          item.appendChild(document.createElement("br"));
+          item.appendChild(dateSmall);
+          item.appendChild(document.createTextNode(" "));
+          item.appendChild(flagBtn);
+          revWrap.appendChild(item);
+        });
+        card.appendChild(revWrap);
+
+        var revForm = el("form");
+        revForm.style.marginTop = ".6rem";
+        var formRow = el("div", "form-row");
+        var rateSel = el("select");
+        rateSel.setAttribute("aria-label", "Rating");
+        [5,4,3,2,1].forEach(function(n){
+          var opt = el("option", null, n + (n === 1 ? " star" : " stars"));
+          opt.value = String(n);
+          rateSel.appendChild(opt);
+        });
+        var textInp = el("input");
+        textInp.placeholder = "Write a review (demo)…";
+        textInp.setAttribute("aria-label", "Review text");
+        formRow.appendChild(rateSel);
+        formRow.appendChild(textInp);
+        revForm.appendChild(formRow);
+
+        var subBtn = el("button", "btn btn-outline btn-sm", "Submit Review");
+        subBtn.type = "submit";
+        var rOut = el("small", "form-note");
+        revForm.appendChild(subBtn);
+        revForm.appendChild(document.createTextNode(" "));
+        revForm.appendChild(rOut);
+        var revBusy = false;
+        revForm.addEventListener("submit", function(e){
+          e.preventDefault();
+          if(revBusy) return;
+          revBusy = true;
+          subBtn.disabled = true;
+          subBtn.setAttribute("aria-busy", "true");
+          try{
+            var res = RA_REVIEWS.submit(l.id, rateSel.value, textInp.value);
+            rOut.textContent = res.ok ? res.message : res.error;
+            if(res.ok) render();
+          }finally{
+            revBusy = false;
+            subBtn.disabled = false;
+            subBtn.removeAttribute("aria-busy");
+          }
+        });
+        card.appendChild(revForm);
+
+        var act = el("div");
+        act.style.cssText = "display:flex;gap:.5rem;margin-top:.7rem;flex-wrap:wrap";
+        var reqBtn = el("button", "btn btn-primary btn-sm", "Contact / Request Help");
+        reqBtn.type = "button";
+        reqBtn.addEventListener("click", function(){ openReq(l.id); });
+        var repLink = el("a", "btn btn-outline btn-sm", "Report Instead");
+        repLink.href = "help.html#report";
+        act.appendChild(reqBtn);
+        act.appendChild(repLink);
+        card.appendChild(act);
+        grid.appendChild(card);
+      });
+    }
+    if(location.hash){
+      try{
+        var hashId = decodeURIComponent(location.hash.slice(1));
+        var t = hashId ? document.getElementById(hashId) : null;
+        if(t){ t.style.borderColor = "var(--green)"; }
+      }catch(_){}
+    }
   }
   function openReq(id){
     current=(window.RA_LAWYERS||[]).find(function(l){return l.id===id;});
@@ -281,47 +411,56 @@
     document.getElementById("reqOut").textContent="";
     document.getElementById("reqModal").classList.add("open");
   }
+  var reqBusy = false;
   document.getElementById("reqClose").addEventListener("click",function(){document.getElementById("reqModal").classList.remove("open");});
-  document.getElementById("reqSend").addEventListener("click",function(){
+  document.getElementById("reqSend").addEventListener("click", async function(){
+    if(reqBusy) return;
+    var sendBtn = this;
     var n=document.getElementById("reqName").value.trim(),m=document.getElementById("reqMsg").value.trim();
     if(!n||!m){document.getElementById("reqOut").textContent="Please add your name and a brief description.";return;}
-    try{var a=JSON.parse(localStorage.getItem("ra_requests")||"[]");a.push({to:current&&current.id,at:new Date().toISOString(),name:n,msg:m});localStorage.setItem("ra_requests",JSON.stringify(a));}catch(_){}
+    reqBusy = true;
+    var origLabel = sendBtn.textContent;
+    sendBtn.disabled = true;
+    sendBtn.setAttribute("aria-busy", "true");
+    sendBtn.textContent = "Sending…";
     var out=document.getElementById("reqOut");
-    var liveNow=!!(currentIsLive && window.RA_SUPA && RA_SUPA.ready && RA_SUPA.client);
-    var signedIn=!!(window.RA_DB && RA_DB.remote.ready() && RA_DB.remote.uid());
-    RA_DB.addConsultation({ to:(current&&current.name)||"Professional", msg:m, status:"requested", payment:{status:"none"} });
-    if(liveNow && signedIn){
-      // V1: a signed-in request to a VERIFIED professional becomes a REAL
-      // consultations row (own_cons_ins pins user, 'requested', no payment
-      // and the verified target). Success is claimed only from the response;
-      // the account page re-reads the row from Supabase.
-      out.textContent="Sending…";
-      RA_DB.remote.pushConsultation({ professionalId:(current&&current.id)||null, msg:(n+": "+m) }).then(function(r){
+    try{
+      try{var a=JSON.parse(localStorage.getItem("ra_requests")||"[]");a.push({to:current&&current.id,at:new Date().toISOString(),name:n,msg:m});localStorage.setItem("ra_requests",JSON.stringify(a));}catch(_){}
+      var liveNow=!!(currentIsLive && window.RA_SUPA && RA_SUPA.ready && RA_SUPA.client);
+      var signedIn=!!(window.RA_DB && RA_DB.remote.ready() && RA_DB.remote.uid());
+      RA_DB.addConsultation({ to:(current&&current.name)||"Professional", msg:m, status:"requested", payment:{status:"none"} });
+      if(liveNow && signedIn){
+        out.textContent="Sending…";
+        var r = await RA_DB.remote.pushConsultation({ professionalId:(current&&current.id)||null, msg:(n+": "+m) });
         if(r && r.ok){
           try{ RA_DB.remote.pullConsultations(); }catch(_){}
           out.textContent="Consultation request sent: a consultation record is now on your account, addressed to "+((current&&current.name)||"this professional")+". Track its status in My Account → Consultations; the professional reviews and responds from their workspace. Payments remain disabled until Paystack is configured.";
         } else {
           out.textContent="Could not send ("+((r&&r.error)||"network")+"). Your copy is saved on this device. Please retry or use the contact page.";
         }
-      }).catch(function(){ out.textContent="Delivery failed (network). Saved on this device only."; });
-      return;
-    }
-    if(liveNow){
-      // Signed out: RLS allows no row without a session — fall back to the
-      // existing contact queue so the request still reaches RightAware.
-      out.textContent="Sending…";
-      RA_SUPA.client.from("contact_messages").insert({
-        name:n, email:(RA_AUTH.current()||{}).email||"",
-        topic:"Directory request: "+((current&&current.name)||"professional"),
-        message:"Request for help directed to "+((current&&current.name)||"a verified professional")+" ("+(current&&current.id)+"):\n"+m, status:"new"
-      }).then(function(r){
-        out.textContent = (r&&!r.error)
+        return;
+      }
+      if(liveNow){
+        out.textContent="Sending…";
+        var r2 = await RA_SUPA.client.from("contact_messages").insert({
+          name:n, email:(RA_AUTH.current()||{}).email||"",
+          topic:"Directory request: "+((current&&current.name)||"professional"),
+          message:"Request for help directed to "+((current&&current.name)||"a verified professional")+" ("+(current&&current.id)+"):\n"+m, status:"new"
+        });
+        out.textContent = (r2&&!r2.error)
           ? "Request sent to RightAware for follow-up with this professional. Sign in to send it as a real consultation request the professional can accept or decline. Payments remain disabled until Paystack is configured."
-          : "Could not deliver ("+((r&&r.error&&r.error.message)||"network")+"). Your copy is saved on this device. Please retry or use the contact page.";
-      }).catch(function(){ out.textContent="Delivery failed (network). Saved on this device only."; });
-      return;
+          : "Could not deliver ("+((r2&&r2.error&&r2.error.message)||"network")+"). Your copy is saved on this device. Please retry or use the contact page.";
+        return;
+      }
+      out.textContent="Demo request saved on this device (also in My Account → Consultations). A real directory would notify the professional here. Payments stay disabled until Paystack is configured.";
+    }catch(_){
+      out.textContent="Delivery failed (network). Saved on this device only.";
+    }finally{
+      reqBusy = false;
+      sendBtn.disabled = false;
+      sendBtn.removeAttribute("aria-busy");
+      sendBtn.textContent = origLabel;
     }
-    document.getElementById("reqOut").textContent="Demo request saved on this device (also in My Account → Consultations). A real directory would notify the professional here. Payments stay disabled until Paystack is configured.";
   });
   [q,loc,area].forEach(function(el){el.addEventListener("input",render);el.addEventListener("change",render);});
   render();

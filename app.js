@@ -2,29 +2,161 @@
 (function(){
   function ready(fn){ if(document.readyState!=="loading") fn(); else document.addEventListener("DOMContentLoaded", fn); }
   ready(function(){
-    // Mobile nav overlay controller
+    // Accessible Slide-Over Navigation Drawer Controller (#mobileNav + #mobileNavBackdrop)
     var btn = document.getElementById("menuBtn"), nav = document.getElementById("mobileNav");
-    // Teleport out of .site-header so backdrop-filter does not trap overlay inside header
-    if(nav && nav.parentNode && nav.parentNode !== document.body){
-      document.body.appendChild(nav);
+    var backdrop = document.getElementById("mobileNavBackdrop");
+    var lastFocusedBeforeNav = null;
+    var navInertedSiblings = [];
+
+    function ensureNavBackdrop(){
+      if(!nav) return null;
+      if(nav.parentNode && nav.parentNode !== document.body){
+        document.body.appendChild(nav);
+      }
+      if(!backdrop){
+        backdrop = document.getElementById("mobileNavBackdrop");
+      }
+      if(!backdrop){
+        backdrop = document.createElement("div");
+        backdrop.id = "mobileNavBackdrop";
+        backdrop.className = "mobile-nav-backdrop";
+        backdrop.setAttribute("aria-hidden", "true");
+        document.body.insertBefore(backdrop, nav);
+      } else if(backdrop.parentNode !== document.body){
+        document.body.insertBefore(backdrop, nav);
+      }
+      if(!backdrop.dataset.bound){
+        backdrop.dataset.bound = "1";
+        backdrop.addEventListener("click", function(){
+          closeOverlayNav();
+        });
+      }
+      nav.setAttribute("role", "dialog");
+      nav.setAttribute("aria-modal", "true");
+      if(!nav.getAttribute("aria-label")) nav.setAttribute("aria-label", "Site navigation");
+      if(!nav.hasAttribute("tabindex")) nav.setAttribute("tabindex", "-1");
+      if(!nav.classList.contains("open")) nav.setAttribute("aria-hidden", "true");
+      return backdrop;
     }
-    function closeOverlayNav(){
-      if(nav) nav.classList.remove("open");
-      if(btn) {
+
+    function getNavFocusables(){
+      if(!nav) return [];
+      var sel = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+      return Array.prototype.filter.call(nav.querySelectorAll(sel), function(el){
+        if(el.hasAttribute("hidden")) return false;
+        var cs = window.getComputedStyle(el);
+        if(cs.display === "none" || cs.visibility === "hidden") return false;
+        return el.getClientRects().length > 0;
+      });
+    }
+
+    function setBackgroundInert(on){
+      if(on){
+        navInertedSiblings = [];
+        Array.prototype.forEach.call(document.body.children, function(child){
+          if(!child || child === nav || child === backdrop) return;
+          var tag = child.tagName;
+          if(tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "TEMPLATE") return;
+          if(!child.inert){
+            try{ child.inert = true; navInertedSiblings.push(child); }catch(_){}
+          }
+        });
+      } else {
+        navInertedSiblings.forEach(function(child){
+          try{ child.inert = false; }catch(_){}
+        });
+        navInertedSiblings = [];
+      }
+    }
+
+    function closeOverlayNav(opts){
+      var skipFocus = opts && opts.skipFocus;
+      var wasOpen = !!(nav && nav.classList.contains("open"));
+      if(nav){
+        nav.classList.remove("open");
+        nav.setAttribute("aria-hidden", "true");
+      }
+      if(backdrop){
+        backdrop.classList.remove("open");
+      }
+      if(btn){
         btn.classList.remove("is-active");
         btn.setAttribute("aria-expanded", "false");
       }
       document.body.classList.remove("nav-open");
+      setBackgroundInert(false);
+      if(wasOpen && !skipFocus){
+        var target = lastFocusedBeforeNav;
+        lastFocusedBeforeNav = null;
+        if(target && document.body.contains(target) && typeof target.focus === "function"){
+          try{ target.focus(); }catch(_){}
+        } else if(btn && typeof btn.focus === "function"){
+          try{ btn.focus(); }catch(_){}
+        }
+      }
     }
+
     function openOverlayNav(){
-      if(nav) nav.classList.add("open");
-      if(btn) {
+      if(!nav) return;
+      ensureNavBackdrop();
+      closeAllDropdowns();
+      lastFocusedBeforeNav = document.activeElement;
+      nav.classList.add("open");
+      nav.setAttribute("aria-hidden", "false");
+      if(backdrop) backdrop.classList.add("open");
+      if(btn){
         btn.classList.add("is-active");
         btn.setAttribute("aria-expanded", "true");
       }
       document.body.classList.add("nav-open");
+      setBackgroundInert(true);
+      var focusTarget = document.getElementById("mobileNavClose") || getNavFocusables()[0] || nav;
+      setTimeout(function(){
+        if(nav.classList.contains("open") && focusTarget && typeof focusTarget.focus === "function"){
+          try{ focusTarget.focus(); }catch(_){}
+        }
+      }, 20);
     }
+
+    if(nav){
+      ensureNavBackdrop();
+      if(!nav.dataset.drawerKeyBound){
+        nav.dataset.drawerKeyBound = "1";
+        document.addEventListener("keydown", function(e){
+          if(!nav.classList.contains("open")) return;
+          if(e.key === "Escape"){
+            e.preventDefault();
+            closeOverlayNav();
+            return;
+          }
+          if(e.key === "Tab"){
+            var items = getNavFocusables();
+            if(!items.length){
+              e.preventDefault();
+              try{ nav.focus(); }catch(_){}
+              return;
+            }
+            var first = items[0];
+            var last = items[items.length - 1];
+            var active = document.activeElement;
+            if(e.shiftKey){
+              if(active === first || !nav.contains(active)){
+                e.preventDefault();
+                last.focus();
+              }
+            } else {
+              if(active === last || !nav.contains(active)){
+                e.preventDefault();
+                first.focus();
+              }
+            }
+          }
+        });
+      }
+    }
+
     if(btn && nav){
+      btn.setAttribute("aria-controls", "mobileNav");
       btn.addEventListener("click", function(e){
         e.stopPropagation();
         if(nav.classList.contains("open")) {
@@ -32,9 +164,6 @@
         } else {
           openOverlayNav();
         }
-      });
-      nav.querySelectorAll("a").forEach(function(a){
-        a.addEventListener("click", closeOverlayNav);
       });
     }
     window.raCloseNav = closeOverlayNav;
@@ -76,20 +205,35 @@
 
       var hoverTimer = null;
       var isForceClosed = false;
+      var openedByHoverAt = 0;
 
-      function open(){
+      function open(fromHover){
         closeAllDropdowns(wrap);
+        if(!wrap.classList.contains("open") && fromHover){
+          openedByHoverAt = Date.now();
+        } else if(!fromHover){
+          openedByHoverAt = 0;
+        }
         wrap.classList.add("open");
         btn.setAttribute("aria-expanded", "true");
       }
       function close(){
+        openedByHoverAt = 0;
         wrap.classList.remove("open");
         btn.setAttribute("aria-expanded", "false");
       }
       function toggle(){
         isForceClosed = false;
-        if(wrap.classList.contains("open")) close();
-        else open();
+        if(wrap.classList.contains("open")){
+          // Ignore the click immediately following mouseenter so pointer click keeps the menu open
+          if(openedByHoverAt && (Date.now() - openedByHoverAt) < 700){
+            openedByHoverAt = 0;
+            return;
+          }
+          close();
+        } else {
+          open(false);
+        }
       }
 
       btn.addEventListener("click", function(e){
@@ -103,7 +247,7 @@
         wrap.addEventListener("mouseenter", function(){
           if(isForceClosed) return;
           clearTimeout(hoverTimer);
-          open();
+          open(true);
         });
         wrap.addEventListener("mouseleave", function(){
           isForceClosed = false;
@@ -114,13 +258,22 @@
         });
       }
 
+      wrap.addEventListener("focusout", function(e){
+        if(!wrap.contains(e.relatedTarget)){
+          isForceClosed = false;
+          close();
+        }
+      });
+
       wrap.addEventListener("keydown", function(e){
         if(e.key === "Escape"){
+          e.preventDefault();
           isForceClosed = true;
           clearTimeout(hoverTimer);
           close();
           btn.focus();
         } else if(e.key === "ArrowDown"){
+          e.preventDefault();
           isForceClosed = false;
           if(!wrap.classList.contains("open")){
             open();
@@ -175,7 +328,7 @@
         + '<a href="' + base + 'help.html"' + (helpActive ? ' class="active"' : '') + '>Get Help</a>'
         + '<div class="nav-dropdown' + (moreActive ? ' active' : '') + '">'
         + '  <button type="button" class="nav-dropdown-btn" aria-expanded="false" aria-haspopup="true">'
-        + '    More'
+        + '    <span>More</span>'
         + '    <svg class="ra-chevron" width="10" height="6" viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 1 5 5 9 1"></polyline></svg>'
         + '  </button>'
         + '  <div class="nav-dropdown-menu nav-dropdown-mega" role="menu">'
@@ -258,9 +411,7 @@
     function hydrateMobileNav(){
       var mNav = document.getElementById("mobileNav");
       if(!mNav) return;
-      if(mNav.parentNode && mNav.parentNode !== document.body){
-        document.body.appendChild(mNav);
-      }
+      ensureNavBackdrop();
       var base = getBasePath();
       var page = (location.pathname.split("/").pop() || "index.html").toLowerCase();
 
@@ -268,67 +419,106 @@
       var isAuthed = !!(cur && !cur.demo && (cur.supabaseId || cur.email));
       var role = (cur && cur.role || "user").toLowerCase();
 
-      var roleLink = "";
+      var chevronSvg = '<svg class="mobile-nav-link-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+
+      function drawerItem(href, title, desc, iconSvg, isActive, badge){
+        return '<a href="' + base + href + '" class="mobile-nav-link' + (isActive ? ' active' : '') + '"' + (isActive ? ' aria-current="page"' : '') + '>'
+          + '<span class="mobile-nav-link-icon" aria-hidden="true">' + iconSvg + '</span>'
+          + '<span class="mobile-nav-link-content">'
+          + '  <span class="mobile-nav-link-title"><span>' + title + '</span>' + (badge ? '<span class="mobile-nav-pill">' + badge + '</span>' : '') + '</span>'
+          + '  <span class="mobile-nav-link-desc">' + desc + '</span>'
+          + '</span>'
+          + chevronSvg
+          + '</a>';
+      }
+
+      var roleFooterLink = "";
       if(isAuthed){
         if(role === "admin"){
-          roleLink = '<a href="' + base + 'admin.html"' + (page === "admin.html" ? ' class="active"' : '') + '>Admin Dashboard</a>';
+          roleFooterLink = '<a href="' + base + 'admin.html" class="mobile-nav-account-link' + (page === "admin.html" ? ' active' : '') + '"><span class="mobile-nav-account-label"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg><span>Admin Dashboard</span></span>' + chevronSvg + '</a>';
         } else if(role === "professional"){
-          roleLink = '<a href="' + base + 'professional.html"' + (page === "professional.html" ? ' class="active"' : '') + '>Professional Workspace</a>';
+          roleFooterLink = '<a href="' + base + 'professional.html" class="mobile-nav-account-link' + (page === "professional.html" ? ' active' : '') + '"><span class="mobile-nav-account-label"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg><span>Professional Workspace</span></span>' + chevronSvg + '</a>';
         } else if(role === "organization"){
-          roleLink = '<a href="' + base + 'organization.html"' + (page === "organization.html" ? ' class="active"' : '') + '>Organization Desk</a>';
+          roleFooterLink = '<a href="' + base + 'organization.html" class="mobile-nav-account-link' + (page === "organization.html" ? ' active' : '') + '"><span class="mobile-nav-account-label"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg><span>Organization Desk</span></span>' + chevronSvg + '</a>';
         }
       }
 
-      var authLink = isAuthed
-        ? roleLink
-          + '<a href="' + base + 'account.html"' + (page === "account.html" ? ' class="active"' : '') + '>My Account &amp; Workspace</a>'
-          + '<button type="button" class="mobile-nav-logout" id="mobileNavLogoutBtn">Log Out</button>'
-        : '<a href="' + base + 'login.html"' + (page === "login.html" ? ' class="active"' : '') + '>Log In / Register</a>';
+      var footerHtml = isAuthed
+        ? '<div class="mobile-nav-account-row">'
+          + roleFooterLink
+          + '<a href="' + base + 'account.html" class="mobile-nav-account-link' + (page === "account.html" ? ' active' : '') + '"><span class="mobile-nav-account-label"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg><span>My Account &amp; Workspace</span></span>' + chevronSvg + '</a>'
+          + '</div>'
+          + '<button type="button" class="mobile-nav-logout" id="mobileNavLogoutBtn">'
+          + '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>'
+          + '<span>Log Out</span>'
+          + '</button>'
+        : '<div class="mobile-nav-auth-grid">'
+          + '<a href="' + base + 'login.html" class="mobile-nav-auth-btn mobile-nav-auth-btn--primary' + (page === "login.html" ? ' active' : '') + '">Log In</a>'
+          + '<a href="' + base + 'signup.html" class="mobile-nav-auth-btn mobile-nav-auth-btn--outline' + (page === "signup.html" ? ' active' : '') + '">Sign Up</a>'
+          + '</div>';
 
       mNav.innerHTML = ''
         + '<div class="mobile-nav-top">'
-        + '  <a href="' + base + 'index.html" class="logo" aria-label="RightAware Home">'
-        + '    <span class="logo-brand"><img src="' + base + 'assets/images/logo-rightaware.webp" alt="RightAware" width="130" height="30" loading="lazy" decoding="async"/></span>'
-        + '  </a>'
-        + '  <button type="button" class="mobile-nav-close" id="mobileNavClose" aria-label="Close menu">✕</button>'
+        + '  <div class="mobile-nav-brand-wrap">'
+        + '    <a href="' + base + 'index.html" class="logo" aria-label="RightAware Home">'
+        + '      <span class="logo-brand"><img src="' + base + 'assets/images/logo-rightaware.webp" alt="RightAware" width="130" height="30" loading="lazy" decoding="async"/></span>'
+        + '    </a>'
+        + '  </div>'
+        + '  <button type="button" class="mobile-nav-close" id="mobileNavClose" aria-label="Close navigation menu">'
+        + '    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>'
+        + '  </button>'
         + '</div>'
         + '<div class="mobile-nav-body">'
-        + '  <form data-global-search class="msearch" role="search" data-base="' + esc(base) + '" style="margin-bottom:0.75rem;"><input type="search" placeholder="Search rights, laws, topics…" aria-label="Search"/></form>'
-        + '  <div class="mobile-nav-section-title">Core Civic Library</div>'
-        + '  <a href="' + base + 'index.html"' + (page === "index.html" || page === "" ? ' class="active"' : '') + '>Home</a>'
-        + '  <a href="' + base + 'rights.html"' + (page === "rights.html" || page.indexOf("topic.html") !== -1 ? ' class="active"' : '') + '>Explore Rights (28 Guides)</a>'
-        + '  <a href="' + base + 'laws.html"' + (page === "laws.html" ? ' class="active"' : '') + '>Laws Library (Acts &amp; Codes)</a>'
-        + '  <a href="' + base + 'organizations.html"' + (page === "organizations.html" || page === "organization.html" ? ' class="active"' : '') + '>Organizations &amp; 37 Hotlines</a>'
-        + '  <a href="' + base + 'lawyers.html"' + (page === "lawyers.html" ? ' class="active"' : '') + '>Legal Directory (Lawyers)</a>'
-        + '  <a href="' + base + 'resources.html"' + (page === "resources.html" ? ' class="active"' : '') + '>Resources &amp; Toolkits</a>'
-        + '  <div class="mobile-nav-section-title">Emergency &amp; AI Tools</div>'
-        + '  <a href="' + base + 'ai.html"' + (page === "ai.html" ? ' class="active"' : '') + '>RightAware AI Assistant</a>'
-        + '  <a href="' + base + 'help.html"' + (page === "help.html" ? ' class="active"' : '') + ' style="color:#dc2626; font-weight:700;">Emergency Help &amp; Report</a>'
-        + '  <a href="' + base + 'printables.html"' + (page === "printables.html" ? ' class="active"' : '') + '>Printable Pocket Checklists</a>'
-        + '  <a href="' + base + 'videos.html"' + (page === "videos.html" ? ' class="active"' : '') + '>Civic Video Guides</a>'
-        + '  <div class="mobile-nav-section-title">About &amp; Civic Desk</div>'
-        + '  <a href="' + base + 'about.html"' + (page === "about.html" ? ' class="active"' : '') + '>About RightAware Mission</a>'
-        + '  <a href="' + base + 'partners.html"' + (page === "partners.html" ? ' class="active"' : '') + '>Strategic Partners</a>'
-        + '  <a href="' + base + 'contact.html"' + (page === "contact.html" ? ' class="active"' : '') + '>Contact Civic Desk</a>'
-        + '  <div class="mobile-nav-section-title">Account &amp; Workspace</div>'
-        + authLink
+        + '  <form data-global-search class="mobile-nav-search" role="search" data-base="' + esc(base) + '">'
+        + '    <span class="mobile-nav-search-icon" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg></span>'
+        + '    <input type="search" placeholder="Search rights, laws, topics…" aria-label="Search rights, laws, topics"/>'
+        + '  </form>'
+        + '  <a href="' + base + 'help.html" class="mobile-nav-urgent-card' + (page === "help.html" ? ' active' : '') + '">'
+        + '    <span class="mobile-nav-urgent-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></span>'
+        + '    <span class="mobile-nav-urgent-text">'
+        + '      <span class="mobile-nav-urgent-title">Urgent Help &amp; Emergency Triage</span>'
+        + '      <span class="mobile-nav-urgent-desc">Police stop, unlawful arrest, or immediate danger</span>'
+        + '    </span>'
+        + '    <svg class="mobile-nav-urgent-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>'
+        + '  </a>'
+        + '  <div class="mobile-nav-section">'
+        + '    <div class="mobile-nav-section-title">Core Civic Library</div>'
+        + '    <div class="mobile-nav-group">'
+        +        drawerItem("index.html", "Home", "Main civic overview &amp; quick tools", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>', page === "index.html" || page === "")
+        +        drawerItem("rights.html", "Explore Rights", "28 plain-language Nigerian rights guides", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>', page === "rights.html" || page.indexOf("topic.html") !== -1)
+        +        drawerItem("laws.html", "Laws Library", "Searchable Nigerian legal acts &amp; statutes", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>', page === "laws.html")
+        +        drawerItem("organizations.html", "Organizations", "Public complaint commissions &amp; 37 desks", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>', page === "organizations.html" || page === "organization.html")
+        +        drawerItem("lawyers.html", "Legal Directory", "Verified lawyers &amp; legal aid clinics", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>', page === "lawyers.html")
+        +        drawerItem("resources.html", "Resources", "Guides, toolkits &amp; civic downloads", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>', page === "resources.html")
+        + '    </div>'
+        + '  </div>'
+        + '  <div class="mobile-nav-section">'
+        + '    <div class="mobile-nav-section-title">Emergency &amp; AI Tools</div>'
+        + '    <div class="mobile-nav-group">'
+        +        drawerItem("ai.html", "RightAware AI", "Interactive Nigerian civic &amp; legal assistant", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path></svg>', page === "ai.html", "Instant")
+        +        drawerItem("rights/arrest-rights.html", "Police &amp; Bail", "Critical safeguards during stops &amp; arrest", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>', page.indexOf("arrest-rights.html") !== -1)
+        +        drawerItem("printables.html", "Printable Checklists", "Pocket emergency guides &amp; handbooks", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>', page === "printables.html")
+        +        drawerItem("videos.html", "Civic Video Guides", "Visual legal walkthroughs &amp; explainers", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>', page === "videos.html")
+        + '    </div>'
+        + '  </div>'
+        + '  <div class="mobile-nav-section">'
+        + '    <div class="mobile-nav-section-title">About &amp; Civic Desk</div>'
+        + '    <div class="mobile-nav-group">'
+        +        drawerItem("about.html", "About Us", "Our civic mission &amp; legal disclaimer", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>', page === "about.html")
+        +        drawerItem("partners.html", "Strategic Partners", "Verified institutional &amp; rights partners", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><polyline points="17 11 19 13 23 9"></polyline></svg>', page === "partners.html")
+        +        drawerItem("contact.html", "Contact Us", "Direct inquiries, corrections &amp; feedback", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>', page === "contact.html")
+        + '    </div>'
+        + '  </div>'
+        + '</div>'
+        + '<div class="mobile-nav-footer">'
+        + footerHtml
         + '</div>';
 
-      function closeNav(){
-        mNav.classList.remove("open");
-        var btn = document.getElementById("menuBtn");
-        if(btn) {
-          btn.classList.remove("is-active");
-          btn.setAttribute("aria-expanded", "false");
-        }
-        document.body.classList.remove("nav-open");
-      }
-
       var closeBtn = document.getElementById("mobileNavClose");
-      if(closeBtn) closeBtn.addEventListener("click", closeNav);
+      if(closeBtn) closeBtn.addEventListener("click", function(){ closeOverlayNav(); });
 
       mNav.querySelectorAll("a").forEach(function(a){
-        a.addEventListener("click", closeNav);
+        a.addEventListener("click", function(){ closeOverlayNav({ skipFocus: true }); });
       });
 
       var mLogoutBtn = document.getElementById("mobileNavLogoutBtn");
@@ -350,17 +540,8 @@
           e.preventDefault();
           var inp = mSearchForm.querySelector("input[type=search]");
           var q = (inp ? inp.value : "").trim();
-          closeNav();
+          closeOverlayNav({ skipFocus: true });
           routeGlobalSearch(q, base);
-        });
-      }
-
-      if(!mNav.dataset.escBound){
-        mNav.dataset.escBound = "1";
-        document.addEventListener("keydown", function(e){
-          if(e.key === "Escape" && mNav.classList.contains("open")){
-            closeNav();
-          }
         });
       }
     }
@@ -424,33 +605,51 @@
     hydrateDesktopNav();
     hydrateMobileNav();
 
-    // Intrinsic Responsive Navigation Budgeting (Hysteresis & Container-Observation)
+    // Intrinsic Responsive Navigation Budgeting & Header Height Sync
     function setupNavResponsiveBudget(){
       var header = document.querySelector(".site-header");
       var headerInner = document.querySelector(".header-inner");
       var nav = document.getElementById("mainNav") || document.querySelector("header .nav");
       var logo = document.querySelector(".header-inner .logo");
       var actions = document.querySelector(".header-inner .header-actions");
-      if(!header || !headerInner || !nav || !logo || !actions) return;
+      if(!header) return;
 
-      var cachedNavWidth = 0;
+      function syncHeaderHeight(){
+        var h = Math.ceil(header.getBoundingClientRect().height || 0);
+        if(h > 0){
+          document.documentElement.style.setProperty("--ra-header-h", h + "px");
+        }
+      }
+
+      syncHeaderHeight();
+      if(!headerInner || !nav || !logo || !actions){
+        window.addEventListener("resize", syncHeaderHeight, { passive: true });
+        return;
+      }
+
       var isCollapsed = false;
 
       function measureNavWidth(){
-        var clone = nav.cloneNode(true);
-        clone.style.cssText = "position:absolute!important;visibility:hidden!important;display:flex!important;flex-wrap:nowrap!important;width:max-content!important;left:-9999px!important;top:0!important;";
-        document.body.appendChild(clone);
-        var w = clone.offsetWidth || 0;
-        document.body.removeChild(clone);
-        return w;
-      }
-
-      function updateNavWidth(){
-        cachedNavWidth = measureNavWidth();
-        evaluateBudget();
+        var wasCollapsed = header.classList.contains("nav-collapsed");
+        if(wasCollapsed) nav.classList.add("ra-nav-measuring");
+        var cs = window.getComputedStyle(nav);
+        var gap = parseFloat(cs.columnGap || cs.gap || "0") || 0;
+        var total = 0;
+        var visibleCount = 0;
+        for(var i = 0; i < nav.children.length; i++){
+          var child = nav.children[i];
+          var ccs = window.getComputedStyle(child);
+          if(ccs.display === "none") continue;
+          total += Math.ceil(child.getBoundingClientRect().width);
+          visibleCount++;
+        }
+        if(visibleCount > 1) total += Math.ceil(gap * (visibleCount - 1));
+        if(wasCollapsed) nav.classList.remove("ra-nav-measuring");
+        return total;
       }
 
       function evaluateBudget(){
+        syncHeaderHeight();
         if(window.innerWidth <= 860){
           if(isCollapsed){
             isCollapsed = false;
@@ -459,44 +658,61 @@
           return;
         }
 
-        if(!cachedNavWidth) cachedNavWidth = measureNavWidth();
-        var containerWidth = headerInner.clientWidth || 0;
+        var containerWidth = Math.floor(headerInner.getBoundingClientRect().width || headerInner.clientWidth || 0);
         if(!containerWidth) return;
 
-        var logoW = logo.offsetWidth || 140;
-        var actionsW = actions.offsetWidth || 480;
-        var safetyGaps = 36;
-        var available = containerWidth - (logoW + actionsW + safetyGaps);
+        var innerCs = window.getComputedStyle(headerInner);
+        var innerGap = parseFloat(innerCs.columnGap || innerCs.gap || "8") || 8;
+        var logoW = Math.ceil(logo.getBoundingClientRect().width || 130);
+        var actionsW = Math.ceil(actions.getBoundingClientRect().width || 380);
+        if(isCollapsed){
+          var burger = actions.querySelector(".hamburger");
+          if(burger && window.getComputedStyle(burger).display !== "none"){
+            var actCs = window.getComputedStyle(actions);
+            var actGap = parseFloat(actCs.columnGap || actCs.gap || "0") || 0;
+            actionsW = Math.max(0, actionsW - Math.ceil(burger.getBoundingClientRect().width + actGap));
+          }
+        }
+        var navNeeded = measureNavWidth();
+        var available = containerWidth - (logoW + actionsW + Math.ceil(innerGap * 2) + 8);
 
-        // Hysteresis guard: collapse when available < cachedNavWidth; uncollapse only with +24px buffer
-        if(!isCollapsed && available < cachedNavWidth){
+        // Hysteresis guard: collapse only if desktop nav truly cannot fit; uncollapse with +16px buffer
+        if(!isCollapsed && navNeeded > 0 && available < navNeeded){
           isCollapsed = true;
           header.classList.add("nav-collapsed");
-        } else if(isCollapsed && available >= (cachedNavWidth + 24)){
+        } else if(isCollapsed && available >= (navNeeded + 16)){
           isCollapsed = false;
           header.classList.remove("nav-collapsed");
         }
+        syncHeaderHeight();
       }
 
-      updateNavWidth();
+      evaluateBudget();
 
       if(typeof ResizeObserver !== "undefined"){
         var ro = new ResizeObserver(function(){
           evaluateBudget();
         });
+        ro.observe(header);
         ro.observe(headerInner);
+        ro.observe(actions);
+        ro.observe(logo);
       } else {
         window.addEventListener("resize", evaluateBudget, { passive: true });
       }
 
+      if(document.fonts && document.fonts.ready && typeof document.fonts.ready.then === "function"){
+        document.fonts.ready.then(function(){ evaluateBudget(); }).catch(function(){});
+      }
+
       document.addEventListener("ra:langchange", function(){
-        setTimeout(updateNavWidth, 60);
+        setTimeout(evaluateBudget, 70);
       });
       document.addEventListener("ra:session-ready", function(){
-        setTimeout(evaluateBudget, 60);
+        setTimeout(evaluateBudget, 70);
       });
       document.addEventListener("ra:auth-change", function(){
-        setTimeout(evaluateBudget, 60);
+        setTimeout(evaluateBudget, 70);
       });
     }
 
@@ -627,11 +843,14 @@
       }
     });
 
-    // Mobile nav active links
+    // Mobile nav active links (subdirectory-safe filename comparison)
     var page = (location.pathname.split("/").pop() || "index.html").toLowerCase();
     document.querySelectorAll(".mobile-nav a").forEach(function(a){
-      var href = (a.getAttribute("href")||"").toLowerCase();
-      if(href === page || (page==="" && href==="index.html")) a.classList.add("active");
+      var rawHref = (a.getAttribute("href") || "").split("#")[0].split("?")[0].toLowerCase();
+      var hrefFile = rawHref.split("/").pop() || "";
+      if(hrefFile === page || (page === "" && hrefFile === "index.html")){
+        a.classList.add("active");
+      }
     });
     // Header search -> intent router (AI vs directory search)
     document.querySelectorAll("form[data-global-search]").forEach(function(f){

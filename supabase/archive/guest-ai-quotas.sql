@@ -1,4 +1,15 @@
 -- ============================================================================
+-- RETIRED HISTORICAL SCRIPT (DO NOT RUN AGAINST PRODUCTION)
+-- Superseded by forward-only migrations in supabase/migrations/
+-- (specifically supabase/migrations/20261216_security_and_rls_hardening.sql).
+-- Kept in supabase/archive/ strictly for historical audit reference.
+-- ============================================================================
+DO $$
+BEGIN
+  RAISE EXCEPTION 'RETIRED HISTORICAL SCRIPT — do not run against production. Use forward-only migrations in supabase/migrations/ instead.';
+END
+$$;
+-- ============================================================================
 -- RightAware: Guest AI Quotas & Rate Limiting Migration
 -- Protects OpenAI compute budget while offering 3 free preview queries per 24h.
 -- Binds quota to cryptographic signed cookie & Turnstile verification.

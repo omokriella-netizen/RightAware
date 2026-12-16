@@ -1,11 +1,16 @@
-# Files excluded from Vercel upload (CLI deploys; Git deploys rely on the
-# /docs, /supabase and /tools redirects in vercel.json, which run before the
-# filesystem and therefore block those paths for every deployment type).
-# tools/ is deliberately NOT listed here: it is the Build Command
-# (node tools/make-env.vercel.js) and must exist during build.
+# Files excluded from Vercel CLI upload (Git deploys additionally rely on
+# pre-filesystem redirects in vercel.json blocking /docs, /supabase, /tools,
+# /scripts, /src, and /.agents for all deployment types).
+# tools/make-env.vercel.js MUST stay unignored so Vercel's buildCommand
+# (`node tools/make-env.vercel.js`) succeeds on CLI deploys.
 .env
 .env.local
 AUDIT_REPORT.md
-docs/
-supabase/
 *.log
+/docs
+/supabase
+/scripts
+/.agents
+/src
+/tools/*
+!/tools/make-env.vercel.js

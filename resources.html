@@ -216,7 +216,7 @@
       <h3>Courts &amp; the Judiciary</h3>
       <p>They interpret the law and settle disputes between citizens, landlords, and government bodies. Fair hearing is a non-negotiable constitutional guarantee.</p>
       <div class="card-actions">
-        <a class="btn btn-sm btn-outline" href="rights/topic.html?id=constitutional">Fair Hearing Guide</a>
+        <a class="btn btn-sm btn-outline" href="rights/topic.html?id=fair-hearing">Fair Hearing Guide</a>
         <a class="btn btn-sm btn-primary" href="laws.html">Judicial Acts</a>
       </div>
     </article>
@@ -278,7 +278,7 @@
       <h3>Tenancy Evidence Checklist</h3>
       <p>Standard rent agreements, mandatory notice periods, legal lock-out remedies, and receipt documentation.</p>
       <div class="card-actions">
-        <a class="btn btn-outline btn-sm" href="rights/topic.html?id=housing">Tenancy Guide</a>
+        <a class="btn btn-outline btn-sm" href="rights/topic.html?id=tenancy">Tenancy Guide</a>
         <a class="btn btn-primary btn-sm" href="assets/checklists/tenancy-evidence.pdf" download="tenancy-evidence.pdf">Download Checklist (PDF)</a>
       </div>
     </article>
@@ -286,7 +286,7 @@
       <h3>Salary Claim &amp; Workplace Checklist</h3>
       <p>Documenting employment offer letters, payslips, notice violations, and filing with the National Industrial Court.</p>
       <div class="card-actions">
-        <a class="btn btn-outline btn-sm" href="rights/topic.html?id=work">Workplace Rights</a>
+        <a class="btn btn-outline btn-sm" href="rights/topic.html?id=employment">Workplace Rights</a>
         <a class="btn btn-primary btn-sm" href="assets/checklists/salary-workplace.pdf" download="salary-workplace.pdf">Download Checklist (PDF)</a>
       </div>
     </article>
@@ -524,9 +524,25 @@
   };
 
   // Build Guides Nodes (Dual-Action Bifurcated Tools)
+  var GUIDE_CHECKLISTS = {
+    police: { href: 'assets/checklists/police-stop.pdf', file: 'police-stop.pdf', label: 'Police Stop Checklist (PDF)' },
+    tenancy: { href: 'assets/checklists/tenancy-evidence.pdf', file: 'tenancy-evidence.pdf', label: 'Tenancy Checklist (PDF)' },
+    employment: { href: 'assets/checklists/salary-workplace.pdf', file: 'salary-workplace.pdf', label: 'Workplace Checklist (PDF)' }
+  };
   var G = (window.RA_RIGHTS || []);
-  if(!G.length) G = det.slice(0,6).map(function(x){ return { icon:x.icon, title:x.title, summary:x.summary }; });
-  G.slice(0,6).forEach(function(r, idx){
+  if(!G.length) G = det.map(function(x){ return { id:x.id, icon:x.icon, title:x.title, summary:x.summary, keywords:x.keywords, fullGuide:x.fullGuide }; });
+  var PRIORITY_GUIDE_IDS = ['police', 'tenancy', 'employment', 'fundamental', 'fair-hearing', 'privacy'];
+  var featuredGuides = [];
+  PRIORITY_GUIDE_IDS.forEach(function(gid){
+    var match = G.find(function(x){ return x && x.id === gid; });
+    if(match) featuredGuides.push(match);
+  });
+  G.forEach(function(r){
+    if(featuredGuides.length < 6 && featuredGuides.indexOf(r) < 0) featuredGuides.push(r);
+  });
+  featuredGuides.slice(0,6).forEach(function(r, idx){
+    var detMatch = det.find(function(x){ return (r.id && x.id === r.id) || x.title === r.title; });
+    var guideId = r.id || (detMatch && detMatch.id) || '';
     var url = guideUrl(r.title, r.fullGuide || r.slug);
     var art = document.createElement('article');
     art.className = 'card rv';
@@ -559,19 +575,27 @@
     readBtn.textContent = 'Read Full Guide (3 min)';
     actions.appendChild(readBtn);
 
-    var dlBtn = document.createElement('a');
-    dlBtn.className = 'btn btn-sm btn-primary';
-    dlBtn.href = 'assets/checklists/police-stop.pdf';
-    dlBtn.setAttribute('download', 'police-stop.pdf');
-    dlBtn.textContent = 'WhatsApp Checklist (PDF)';
-    actions.appendChild(dlBtn);
+    var checklist = GUIDE_CHECKLISTS[guideId];
+    var secBtn = document.createElement('a');
+    if (checklist) {
+      secBtn.className = 'btn btn-sm btn-primary';
+      secBtn.href = checklist.href;
+      secBtn.setAttribute('download', checklist.file);
+      secBtn.textContent = checklist.label;
+    } else {
+      secBtn.className = 'btn btn-sm btn-secondary';
+      secBtn.href = 'printables.html';
+      secBtn.textContent = 'Printable Checklists';
+    }
+    actions.appendChild(secBtn);
 
     art.appendChild(actions);
 
+    var kw = r.keywords || (detMatch && detMatch.keywords) || '';
     RA_RESOURCES_DATA.guides.push({
       id: 'guide-' + idx,
       category: 'guides',
-      searchTokens: (r.title + ' ' + r.summary + ' police rights arrest bail').toLowerCase(),
+      searchTokens: (r.title + ' ' + r.summary + ' ' + kw).toLowerCase(),
       domNode: art
     });
   });
@@ -1134,7 +1158,7 @@
     var STATUTORY_HOTLINES = Object.freeze({
       police: [
         { name: "Police Complaints Response Unit (CRU)", phone: "+2348057000001" },
-        { name: "National Human Rights Commission (NHRC)", phone: "08006472467" }
+        { name: "National Human Rights Commission (NHRC)", phone: "0800 647 2428" }
       ],
       safety: [
         { name: "National Emergency Management (NEMA)", phone: "112" },
@@ -1237,7 +1261,8 @@
       var callLink = document.createElement('a');
       callLink.className = 'btn btn-sm btn-call';
       callLink.href = 'tel:' + phoneText.replace(/[^0-9+]/g, '');
-      callLink.textContent = 'Call';
+      callLink.textContent = 'Call ' + phoneText;
+      callLink.setAttribute('aria-label', 'Call ' + nameText + ' at ' + phoneText);
 
       btnGroup.appendChild(callLink);
 

@@ -1,3 +1,14 @@
+-- ============================================================================
+-- RETIRED HISTORICAL SCRIPT (DO NOT RUN AGAINST PRODUCTION)
+-- Superseded by forward-only migrations in supabase/migrations/
+-- (specifically supabase/migrations/20261216_security_and_rls_hardening.sql).
+-- Kept in supabase/archive/ strictly for historical audit reference.
+-- ============================================================================
+DO $$
+BEGIN
+  RAISE EXCEPTION 'RETIRED HISTORICAL SCRIPT — do not run against production. Use forward-only migrations in supabase/migrations/ instead.';
+END
+$$;
 -- RightAware — One-off Data Remediation & Backfill for Stranded Applications
 -- File: supabase/backfill-stranded-applications.sql
 -- Run ONCE in the Supabase SQL Editor AFTER supabase/auth-triggers-and-normalization.sql.

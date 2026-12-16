@@ -295,6 +295,7 @@
       resolved = true;
       var tBox = document.getElementById("timeoutRecoveryBox");
       if(tBox){
+        releaseMutationLock();
         tBox.hidden = false;
         out.textContent = "";
         var retryBtn = document.getElementById("retryResolutionBtn");
@@ -467,6 +468,20 @@
   // Synchronous config evaluation immediately on load — form remains completely unlocked
   checkConfigSync();
 
+  function releaseMutationLock(errMsg){
+    isSubmitting = false;
+    if(submitBtn){
+      submitBtn.disabled = false;
+      submitBtn.removeAttribute("aria-busy");
+      submitBtn.textContent = "Log In";
+    }
+    if(emailInput) emailInput.disabled = false;
+    if(passInput) passInput.disabled = false;
+    if(errMsg) {
+      out.textContent = errMsg;
+    }
+  }
+
   /* ---- login ---- */
   loginForm.addEventListener("submit", function(e){
     e.preventDefault();
@@ -495,21 +510,6 @@
     unverifiedBox.hidden = true;
     out.textContent = "Signing in securely…";
 
-    function releaseMutationLock(errMsg){
-      isSubmitting = false;
-      if(submitBtn){
-        submitBtn.disabled = false;
-        submitBtn.removeAttribute("aria-busy");
-        submitBtn.textContent = "Log In";
-      }
-      if(emailInput) emailInput.disabled = false;
-      if(passInput) passInput.disabled = false;
-      if(errMsg) {
-        out.textContent = errMsg;
-        
-      }
-    }
-
     function isAuthReady(){
       return !!(window.RA_SUPA && window.RA_SUPA.client) || (window.RA_AUTH && typeof window.RA_AUTH.supabaseReady === "function" && window.RA_AUTH.supabaseReady());
     }
@@ -521,7 +521,10 @@
       }
       orgLookup(em);
       RA_AUTH.loginLive(em, pw).then(function(r){
-        if(!r) return;
+        if(!r){
+          releaseMutationLock("Unexpected empty response from login service. Please try again.");
+          return;
+        }
         if(!r.ok){
           if(r.needsConfirm){
             pendingEmail = em;
@@ -558,15 +561,29 @@
   });
 
   /* ---- resend confirmation email ---- */
+  var resendBusy = false;
   document.getElementById("resendBtn").addEventListener("click", function(){
+    var btn = this;
     var ro = document.getElementById("resendOut");
+    if(resendBusy) return;
     var em = document.getElementById("lEmail").value.trim() || pendingEmail;
     if(!em){ ro.textContent = "Enter your email address first, then resend."; return; }
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em)){ ro.textContent = "Enter a valid email address first."; return; }
     pendingEmail = em;
+    resendBusy = true;
+    var origText = btn.textContent;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = "Sending…";
     ro.textContent = "Sending…";
     RA_AUTH.resendConfirmation(em).then(function(msg){ ro.textContent = msg; })
-      .catch(function(){ ro.textContent = "Could not resend; try again shortly."; });
+      .catch(function(){ ro.textContent = "Could not resend; try again shortly."; })
+      .finally(function(){
+        resendBusy = false;
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+        btn.textContent = origText;
+      });
   });
 
   /* ---- forgot password: send reset link ---- */
@@ -576,28 +593,65 @@
     box.hidden = !box.hidden;
     if(!box.hidden){ document.getElementById('resetEmail').focus(); }
   });
+  var resetBusy = false;
   document.getElementById("resetForm").addEventListener("submit", function(e){
     e.preventDefault();
+    if(resetBusy) return;
     var em = document.getElementById("resetEmail").value.trim();
     var ro = document.getElementById("resetOut");
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em)){ ro.textContent = "Please enter a valid email address."; return; }
+    var btn = this.querySelector('button[type="submit"]');
+    var origText = btn ? btn.textContent : "";
+    resetBusy = true;
+    if(btn){
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      btn.textContent = "Sending…";
+    }
     ro.textContent = "Sending…";
-    RA_AUTH.recoverLive(em).then(function(msg){ ro.textContent = msg; })
-      .catch(function(){ ro.textContent = "Could not send; try again shortly."; });
+    Promise.resolve(RA_AUTH.recoverLive(em)).then(function(msg){ ro.textContent = msg; })
+      .catch(function(){ ro.textContent = "Could not send; try again shortly."; })
+      .finally(function(){
+        resetBusy = false;
+        if(btn){
+          btn.disabled = false;
+          btn.removeAttribute("aria-busy");
+          btn.textContent = origText;
+        }
+      });
   });
 
   /* ---- set new password (recovery landing) ---- */
+  var recoveryBusy = false;
   recoveryForm.addEventListener("submit", function(e){
     e.preventDefault();
+    if(recoveryBusy) return;
     var p1 = document.getElementById("rPass").value, p2 = document.getElementById("rPass2").value;
     var ro = document.getElementById("rOut");
     if(p1.length < 8){ ro.textContent = "Password must be at least 8 characters."; return; }
     if(p1 !== p2){ ro.textContent = "Passwords do not match."; return; }
+    var btn = this.querySelector('button[type="submit"]');
+    var origText = btn ? btn.textContent : "";
+    recoveryBusy = true;
+    if(btn){
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      btn.textContent = "Saving…";
+    }
     ro.textContent = "Saving…";
-    RA_AUTH.completeRecovery(p1).then(function(r){
-      if(!r.ok){ ro.textContent = r.error; return; }
+    Promise.resolve(RA_AUTH.completeRecovery(p1)).then(function(r){
+      if(!r || !r.ok){ ro.textContent = (r && r.error) || "Could not update password."; return; }
       ro.textContent = "Password updated; redirecting to your account…";
       setTimeout(afterSignIn, 700);
+    }).catch(function(){
+      ro.textContent = "Could not update password; try again shortly.";
+    }).finally(function(){
+      recoveryBusy = false;
+      if(btn){
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+        btn.textContent = origText;
+      }
     });
   });
 

@@ -537,13 +537,24 @@
     document.getElementById("resendOut").textContent = "";
     show("confirm", "3. Check your inbox");
   }
+  var resendBusy = false;
   document.getElementById("resendBtn").addEventListener("click", function(){
+    var btn = this;
     var out = document.getElementById("resendOut");
+    if(resendBusy) return;
     if(!lastSignupEmail){ out.textContent = "No signup email to resend to: sign up again."; return; }
+    resendBusy = true;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
     out.textContent = "Sending…";
     RA_AUTH.resendConfirmation(lastSignupEmail)
       .then(function(msg){ out.textContent = msg; })
-      .catch(function(){ out.textContent = "Could not resend; try again shortly."; });
+      .catch(function(){ out.textContent = "Could not resend; try again shortly."; })
+      .finally(function(){
+        resendBusy = false;
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+      });
   });
 
   var submitBusy = false;   // one application attempt at a time: a double click
@@ -590,7 +601,10 @@
     }
     if(outEl) outEl.textContent = "Submitting your application…";
 
+    var unlocked = false;
     function unlock(){
+      if(unlocked) return;
+      unlocked = true;
       submitBusy = false;
       if(submitBtn){
         submitBtn.disabled = false;
@@ -600,9 +614,16 @@
     }
 
     var ref = refNo(opts.path === "professional" ? "PRO" : "ORG");
-    var localRec = { ref:ref, path:opts.path, name:opts.account.name, email:opts.account.email,
-                     at:new Date().toISOString(), status:"awaiting-review", mode:"local" };
-    saveLocal(localRec);
+    try{
+      if(opts.attachSessionForEmail){
+        var uidPrefill = await liveApplicantId(opts.attachSessionForEmail);
+        if(uidPrefill && opts.row) opts.row.user_id = uidPrefill;
+        else if(opts.row && !opts.row.user_id) delete opts.row.user_id;
+      }
+
+      var localRec = { ref:ref, path:opts.path, name:opts.account.name, email:opts.account.email,
+                       at:new Date().toISOString(), status:"awaiting-review", mode:"local" };
+      saveLocal(localRec);
 
     // 0. demo mode (no backend at all): everything stays on this device
     if(!(window.RA_SUPA && RA_SUPA.ready)){
@@ -777,11 +798,19 @@
     unlock();
     finish({ title:"Application submitted for review", ref:ref,
       detail: acctNote + "<br/><br/>Your application record is now in RightAware's administrator review queue (status: <strong>PENDING</strong>). <strong>Your profile stays private until an administrator approves it.</strong>" });
+    }catch(_){
+      dropLocalReceipt(ref);
+      if(outEl) outEl.textContent = "Could not submit your application. Check your connection and try again.";
+    }finally{
+      unlock();
+    }
   }
 
   /* ---------- pathway: individual (general user) ---------- */
+  var userSubmitBusy = false;
   document.getElementById("formUser").addEventListener("submit", function(e){
     e.preventDefault(); current = "user";
+    if(userSubmitBusy) return;
     var n=val("uName"), em=val("uEmail"), p=val("uPass"), p2=val("uPass2");
     if(n.length < 2) return bad("Please enter your full name.", "uName");
     if(!emailOK(em)) return bad("Please enter a valid email address.", "uEmail");
@@ -789,7 +818,26 @@
     if(p !== p2) return bad("Passwords do not match.", "uPass2");
     if(!checked("uConsent")) return bad("Please tick the consent box to continue.");
     var trap = spamTrap(); if(trap) return bad(trap);
-    var out = document.getElementById("uOut"); out.textContent = "Creating your account…";
+    var formEl = this;
+    var uBtn = formEl.querySelector('button[type="submit"]');
+    var uBtnOrig = uBtn ? uBtn.textContent : "";
+    var out = document.getElementById("uOut");
+    userSubmitBusy = true;
+    if(uBtn){
+      uBtn.disabled = true;
+      uBtn.setAttribute("aria-busy", "true");
+      uBtn.textContent = "Creating account…";
+    }
+    out.textContent = "Creating your account…";
+
+    function releaseUserLock(){
+      userSubmitBusy = false;
+      if(uBtn){
+        uBtn.disabled = false;
+        uBtn.removeAttribute("aria-busy");
+        uBtn.textContent = uBtnOrig;
+      }
+    }
 
     if(window.RA_SUPA && RA_SUPA.ready){
       RA_AUTH.signupLive(n, em, p).then(function(r){
@@ -802,18 +850,25 @@
         RA_DB.saveProfile({ name:n, email:em, phone:"", state:"", language:"English" });
         finish({ title:"Account created", ref:null,
           detail:(r.note || "Signed in.") + " You can save guides, keep private reports and manage your details from your account." });
-      });
+      }).catch(function(){
+        out.textContent = "Could not create your account right now. Please try again.";
+      }).finally(releaseUserLock);
     } else {
-      RA_AUTH.signup(n, em);
-      RA_DB.saveProfile({ name:n, email:em, phone:"", state:"", language:"English" });
-      finish({ title:"Demo account created on this device", ref:null,
-        detail:"The backend is <strong>not connected</strong>: this demo account exists only in this browser (no password was stored). Real accounts need the site to be connected to its backend." });
+      try{
+        RA_AUTH.signup(n, em);
+        RA_DB.saveProfile({ name:n, email:em, phone:"", state:"", language:"English" });
+        finish({ title:"Demo account created on this device", ref:null,
+          detail:"The backend is <strong>not connected</strong>: this demo account exists only in this browser (no password was stored). Real accounts need the site to be connected to its backend." });
+      }finally{
+        releaseUserLock();
+      }
     }
   });
 
   /* ---------- pathway: legal professional ---------- */
-  document.getElementById("formPro").addEventListener("submit", async function(e){
+  document.getElementById("formPro").addEventListener("submit", function(e){
     e.preventDefault(); current = "pro";
+    if(submitBusy) return;
     var n=val("pName"), em=val("pEmail"), ph=val("pPhone"), pw=val("pPass"), q=val("pQual");
     if(n.length < 2) return bad("Please enter your full name.", "pName");
     if(!emailOK(em)) return bad("Please enter a valid email address.", "pEmail");
@@ -832,12 +887,6 @@
         location:val("pLoc"), languages:chips("pLangs"), bio:val("pBio"),
         consultation_options:specs, fee_note:val("pFee") || null, availability:val("pAvail"),
         photo_path: photo ? photo.name : null, verification_status:"pending", is_demo:false };
-      // Link the row to this applicant's account from the LIVE session — only
-      // a signed-in session for THIS e-mail counts (never a stale device login
-      // or another account's session). extraRows below follow this link.
-      var uid1 = await liveApplicantId(em);
-      if(uid1) row.user_id = uid1;
-      if(!row.user_id) delete row.user_id;
 
       var metaPro = {
         path: "professional",
@@ -855,6 +904,7 @@
 
       submitApplication({
         path:"professional", table:"professionals", row:row,
+        attachSessionForEmail: em,
         meta: metaPro,
         extraTable:"professional_specializations",
         extraRows: specs.map(function(s){ return { professional_id:pid, specialization:s }; }),
@@ -865,6 +915,7 @@
   /* ---------- pathway: organisation ---------- */
   document.getElementById("formOrg").addEventListener("submit", function(e){
     e.preventDefault(); current = "org";
+    if(submitBusy) return;
     var n=val("oName"), person=val("oPerson"), em=val("oEmail"), ph=val("oPhone"), pw=val("oPass");
     if(n.length < 3) return bad("Please enter the organisation's name.", "oName");
     if(person.length < 2) return bad("Please enter the contact person's name.", "oPerson");
@@ -880,10 +931,14 @@
     var trap = spamTrap(); if(trap) return bad(trap);
 
       var oid = "org-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,6);
+      var oVerifyHint = val("oVerify");
+      var orgSourceNote = "Applied via site signup; awaiting admin review."
+        + (oVerifyHint ? (" Verification hints: " + oVerifyHint) : "");
+      // Never send privileged verification_source from client (apply_orgs requires NULL)
       var row = { id:oid, name:n, description:val("oAbout"), services:services, specialization:val("oType"),
         location:val("oState"), address:val("oAddress") || null, phone:ph, email:em,
         website:val("oWeb") || null, logo_path: logo ? logo.name : null,
-        verification_status:"pending", verification_source:val("oVerify") || null, source_note:"Applied via site signup; awaiting admin review." };
+        verification_status:"pending", source_note: orgSourceNote };
 
       var metaOrg = {
         path: "organisation",
@@ -895,7 +950,7 @@
         address: val("oAddress") || null,
         phone: ph,
         website: val("oWeb") || null,
-        verification_source: val("oVerify") || null
+        verification_hints: oVerifyHint || null
       };
 
       submitApplication({

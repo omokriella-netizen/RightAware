@@ -228,7 +228,7 @@
       if(!this.ready()) return { ok:false, error:"backend not connected" };
       try{
         var r = await RA_SUPA.client.from("contact_messages").insert({
-          name:m.name, email:m.email, topic:m.topic, message:m.msg }).select("id").single();
+          name:m.name, email:m.email, topic:m.topic, message:m.msg, status:"new" }).select("id").single();
         return r.error ? { ok:false, error:r.error.message } : { ok:true, id:r.data && r.data.id };
       }catch(_){ return { ok:false, error:"send failed" }; }
     },

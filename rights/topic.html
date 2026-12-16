@@ -189,7 +189,14 @@
   const D = window.RA_RIGHTS_DETAIL || [];
   const canonical = D.find(x => x.id === id);
   if(!canonical){ document.getElementById("guideBody").innerHTML = '<div class="result">Guide not found. <a class="link" href="../rights.html">Back to library →</a></div>'; return; }
-  if(canonical.fullGuide){ location.replace(canonical.fullGuide); return; }
+  if(canonical.fullGuide){
+    var target = String(canonical.fullGuide);
+    if (!/^https?:\/\//i.test(target) && !target.startsWith("/") && !target.startsWith("../")) {
+      target = "../" + target;
+    }
+    location.replace(target);
+    return;
+  }
 
   const HEADINGS_MAP = {
     en: {

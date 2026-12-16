@@ -208,20 +208,98 @@
   var uRef = null;        // the signed-in account (set at boot)
   var ntMsg = "";         // notification action feedback, survives re-renders
 
-  function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g, function(m){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]; }); }
+  function el(tag, className, text){
+    var node = document.createElement(tag);
+    if(className) node.className = className;
+    if(text != null) node.textContent = String(text);
+    return node;
+  }
+  function clearEl(node){
+    while(node && node.firstChild) node.removeChild(node.firstChild);
+  }
   function byId(id){ return document.getElementById(id); }
   function arr(v, sep){ if(Array.isArray(v)) return v.join(sep || ", "); return (v == null || v === "") ? "" : String(v); }
   function fmtDate(s){ if(!s) return "—"; var d = new Date(s); return isNaN(d.getTime()) ? String(s) : d.toISOString().slice(0,10); }
   function splitList(v){ return String(v||"").split(/[,;\n]/g).map(function(s){ return s.trim(); }).filter(function(s,i,a){ return s && a.indexOf(s) === i; }); }
-  function stamp(){ return '<p class="form-note">build: ' + BUILD + ' · every state on this page is read from the database on each load — never cached, never simulated.</p>'; }
-  function errBox(what, err){ return '<p class="empty">' + esc(what) + ': ' + esc(err) + '</p>'; }
-  function stat(label, big, small){ return '<div class="ws-stat"><h3>' + esc(label) + '</h3><p>' + big + '</p><small>' + esc(small || "") + '</small></div>'; }
-  function pill(v){
-    var s = String(v == null ? "" : v).toLowerCase(), up = esc(String(v == null || v === "" ? "unset" : v).toUpperCase());
-    if(["verified","accepted","completed","published"].indexOf(s) > -1) return '<span class="pill-green">' + up + '</span>';
-    if(["rejected","declined","cancelled","hidden"].indexOf(s) > -1) return '<span class="pill-red">' + up + '</span>';
-    if(["pending","requested","unverified"].indexOf(s) > -1) return '<span class="pill-gold">' + up + '</span>';
-    return '<span class="pill">' + up + '</span>';
+  function safeHttpUrl(raw){
+    if(typeof raw !== "string") return "";
+    var s = raw.trim();
+    if(!s || /[\x00-\x1F\x7F]/.test(s)) return "";
+    try{
+      var u = new URL(s);
+      if(u.protocol === "https:" || u.protocol === "http:") return u.href;
+    }catch(_){}
+    return "";
+  }
+  function makeLink(href, label, className, external){
+    var safe = safeHttpUrl(href);
+    var a = el("a", className || "link", label);
+    if(safe){
+      a.href = safe;
+    } else if(typeof href === "string" && /^[a-zA-Z0-9._/-]+(?:\.html(?:[?#].*)?)?$/.test(href.trim())){
+      a.href = href.trim();
+    } else {
+      a.href = "#";
+    }
+    if(external){
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+    }
+    return a;
+  }
+  function makeStamp(){
+    return el("p", "form-note", "build: " + BUILD + " · every state on this page is read from the database on each load — never cached, never simulated.");
+  }
+  function makeErrBox(what, err){
+    return el("p", "empty", String(what) + ": " + String(err));
+  }
+  function makePill(v){
+    var s = String(v == null ? "" : v).toLowerCase();
+    var up = String(v == null || v === "" ? "unset" : v).toUpperCase();
+    var cls = "pill";
+    if(["verified","accepted","completed","published"].indexOf(s) > -1) cls = "pill-green";
+    else if(["rejected","declined","cancelled","hidden"].indexOf(s) > -1) cls = "pill-red";
+    else if(["pending","requested","unverified"].indexOf(s) > -1) cls = "pill-gold";
+    return el("span", cls, up);
+  }
+  function makeStat(label, bigContent, small){
+    var box = el("div", "ws-stat");
+    box.appendChild(el("h3", null, label));
+    var p = el("p");
+    if(bigContent instanceof Node) p.appendChild(bigContent);
+    else p.textContent = String(bigContent == null ? "" : bigContent);
+    box.appendChild(p);
+    box.appendChild(el("small", null, small || ""));
+    return box;
+  }
+  function makeSectionHead(eyebrow, heading, descParts){
+    var head = el("div", "section-head");
+    head.appendChild(el("span", "eyebrow", eyebrow));
+    head.appendChild(el("h2", null, heading));
+    if(descParts != null){
+      var p = el("p");
+      if(Array.isArray(descParts)){
+        descParts.forEach(function(part){
+          if(part instanceof Node) p.appendChild(part);
+          else p.appendChild(document.createTextNode(String(part)));
+        });
+      } else {
+        p.textContent = String(descParts);
+      }
+      head.appendChild(p);
+    }
+    return head;
+  }
+  function appendMixed(parent, parts){
+    parts.forEach(function(part){
+      if(part == null) return;
+      if(part instanceof Node) parent.appendChild(part);
+      else parent.appendChild(document.createTextNode(String(part)));
+    });
+  }
+  function setMixed(parent, parts){
+    clearEl(parent);
+    appendMixed(parent, parts);
   }
   function whenReady(cb){
     if(window.RA_SUPA && RA_SUPA.ready){ cb(true); return; }
@@ -233,75 +311,202 @@
 
   /* ==================== LOCKED: no backend ==================== */
   function renderLocked(){
-    title.innerHTML = 'Organization workspace <span class="pill">LOCKED — NO BACKEND</span>';
-    line.innerHTML = 'This device has no database connection, so ownership of an organization record cannot be verified — the workspace stays closed rather than guessing.';
-    body.innerHTML = '<div class="notice rv"><strong>Locked.</strong> Verification status, profile details and notifications live in our encrypted database behind row-level security. Nothing on this page is simulated, so there is no local preview with fake data. '
-      + 'Sign in on a connected device to open the workspace.</div>'
-      + '<p><a class="btn btn-primary" href="login.html?next=organization.html">Sign in</a> <a class="btn btn-secondary" href="account.html">My account</a> <a class="btn btn-outline" href="index.html">Home</a></p>'
-      + stamp();
+    setMixed(title, ["Organization workspace ", el("span", "pill", "LOCKED — NO BACKEND")]);
+    line.textContent = "This device has no database connection, so ownership of an organization record cannot be verified — the workspace stays closed rather than guessing.";
+    clearEl(body);
+    var n = el("div", "notice rv");
+    appendMixed(n, [
+      el("strong", null, "Locked."),
+      " Verification status, profile details and notifications live in our encrypted database behind row-level security. Nothing on this page is simulated, so there is no local preview with fake data. Sign in on a connected device to open the workspace."
+    ]);
+    var p = el("p");
+    appendMixed(p, [
+      makeLink("login.html?next=organization.html", "Sign in", "btn btn-primary"), " ",
+      makeLink("account.html", "My account", "btn btn-secondary"), " ",
+      makeLink("index.html", "Home", "btn btn-outline")
+    ]);
+    body.appendChild(n);
+    body.appendChild(p);
+    body.appendChild(makeStamp());
   }
 
   /* ==================== SIGNED OUT ==================== */
   function renderSignedOut(){
     title.textContent = "Sign in required";
-    line.innerHTML = 'The organization workspace opens for the account that <strong>owns a verified organization record</strong> — nothing can be checked while signed out.';
-    body.innerHTML = '<div class="notice rv">The check runs against the database on every load: your account must own an <code>organizations</code> record (matched by your sign-in e-mail — the same binding <code>own_orgs</code> uses) and that record must say <code>verification_status = verified</code>. Hidden buttons are never how access is decided.</div>'
-      + '<p><a class="btn btn-primary" href="login.html?next=organization.html">Sign in</a> <a class="btn btn-secondary" href="signup.html">Register an organization</a> <a class="btn btn-outline" href="index.html">Home</a></p>'
-      + stamp();
+    setMixed(line, [
+      "The organization workspace opens for the account that ",
+      el("strong", null, "owns a verified organization record"),
+      " — nothing can be checked while signed out."
+    ]);
+    clearEl(body);
+    var n = el("div", "notice rv");
+    appendMixed(n, [
+      "The check runs against the database on every load: your account must own an ",
+      el("code", null, "organizations"),
+      " record (matched by your sign-in e-mail — the same binding ",
+      el("code", null, "own_orgs"),
+      " uses) and that record must say ",
+      el("code", null, "verification_status = verified"),
+      ". Hidden buttons are never how access is decided."
+    ]);
+    var p = el("p");
+    appendMixed(p, [
+      makeLink("login.html?next=organization.html", "Sign in", "btn btn-primary"), " ",
+      makeLink("signup.html", "Register an organization", "btn btn-secondary"), " ",
+      makeLink("index.html", "Home", "btn btn-outline")
+    ]);
+    body.appendChild(n);
+    body.appendChild(p);
+    body.appendChild(makeStamp());
   }
 
   /* ==================== STATUS VIEW: signed in, no workspace ==================== */
   function renderStatus(o){
     var row = o.row, st = row && row.verification_status;
+    clearEl(body);
 
     if(o.readError){
-      title.innerHTML = 'Organization workspace <span class="pill-gold">STATUS UNAVAILABLE</span>';
-      line.innerHTML = 'Signed in as <strong>' + esc(o.u.email || "?") + '</strong>. Your organization record could not be read, so no workspace is shown (access is never guessed).';
-      body.innerHTML = '<div class="notice rv">Could not read your organization record: <strong>' + esc(o.readError) + '</strong>. The own-row read comes from policy <code>own_orgs</code> (<code>supabase/verification-states.sql</code>) for unverified states and from public read for verified rows; if this persists, the page stays closed until the read works again.</div>'
-        + '<p><a class="btn btn-primary" href="account.html">My account</a> <a class="btn btn-secondary" href="contact.html">Contact support</a></p>' + stamp();
+      setMixed(title, ["Organization workspace ", el("span", "pill-gold", "STATUS UNAVAILABLE")]);
+      setMixed(line, [
+        "Signed in as ", el("strong", null, o.u.email || "?"),
+        ". Your organization record could not be read, so no workspace is shown (access is never guessed)."
+      ]);
+      var nErr = el("div", "notice rv");
+      appendMixed(nErr, [
+        "Could not read your organization record: ", el("strong", null, o.readError),
+        ". The own-row read comes from policy ", el("code", null, "own_orgs"),
+        " (", el("code", null, "supabase/verification-states.sql"),
+        ") for unverified states and from public read for verified rows; if this persists, the page stays closed until the read works again."
+      ]);
+      var pErr = el("p");
+      appendMixed(pErr, [
+        makeLink("account.html", "My account", "btn btn-primary"), " ",
+        makeLink("contact.html", "Contact support", "btn btn-secondary")
+      ]);
+      body.appendChild(nErr); body.appendChild(pErr); body.appendChild(makeStamp());
       return;
     }
     if(!row){
-      title.innerHTML = 'Organization workspace <span class="pill-gold">NO RECORD</span>';
-      line.innerHTML = 'Signed in as <strong>' + esc(o.u.email || "?") + '</strong>. No organization record is linked to this account.';
-      body.innerHTML = '<div class="notice rv"><strong>No organization on this account.</strong> Organizations are linked by the e-mail address used when applying, so if you registered with a different address, sign in with it. To register, use <a class="link" href="signup.html">Sign Up</a> (organisation pathway); after an administrator verifies the record, this page opens the workspace.</div>'
-        + '<article class="card rv"><span class="tag">Database record</span><h3>Nothing linked yet</h3><p>The organizations table holds no record matching your sign-in e-mail, so there is nothing to show or edit here.</p></article>'
-        + '<p><a class="btn btn-primary" href="signup.html">Register an organization</a> <a class="btn btn-secondary" href="account.html">My account</a></p>' + stamp();
+      setMixed(title, ["Organization workspace ", el("span", "pill-gold", "NO RECORD")]);
+      setMixed(line, [
+        "Signed in as ", el("strong", null, o.u.email || "?"),
+        ". No organization record is linked to this account."
+      ]);
+      var nNone = el("div", "notice rv");
+      appendMixed(nNone, [
+        el("strong", null, "No organization on this account."),
+        " Organizations are linked by the e-mail address used when applying, so if you registered with a different address, sign in with it. To register, use ",
+        makeLink("signup.html", "Sign Up", "link"),
+        " (organisation pathway); after an administrator verifies the record, this page opens the workspace."
+      ]);
+      var artNone = el("article", "card rv");
+      artNone.appendChild(el("span", "tag", "Database record"));
+      artNone.appendChild(el("h3", null, "Nothing linked yet"));
+      artNone.appendChild(el("p", null, "The organizations table holds no record matching your sign-in e-mail, so there is nothing to show or edit here."));
+      var pNone = el("p");
+      appendMixed(pNone, [
+        makeLink("signup.html", "Register an organization", "btn btn-primary"), " ",
+        makeLink("account.html", "My account", "btn btn-secondary")
+      ]);
+      body.appendChild(nNone); body.appendChild(artNone); body.appendChild(pNone); body.appendChild(makeStamp());
       return;
     }
-    var shared = '<article class="card rv" style="margin-top:1rem"><span class="tag">Database record</span><h3>' + esc(row.name || "Your organization") + '</h3>'
-      + '<p>Status: ' + pill(st) + '</p>'
-      + '<p><small>Record ID ' + esc(row.id) + ' · submitted ' + esc(fmtDate(row.created_at))
-      + (row.verified_at ? ' · verified ' + esc(fmtDate(row.verified_at)) : '') + '</small></p>'
-      + '<p><small>Linked to this account by e-mail <strong>' + esc(row.email || o.u.email || "?") + '</strong>; while <strong>' + esc(String(st || "unset")) + '</strong> the record stays out of the public directory; only administrators can change this status.</small></p></article>';
+
+    var shared = el("article", "card rv");
+    shared.style.marginTop = "1rem";
+    shared.appendChild(el("span", "tag", "Database record"));
+    shared.appendChild(el("h3", null, row.name || "Your organization"));
+    var pSt = el("p");
+    appendMixed(pSt, ["Status: ", makePill(st)]);
+    shared.appendChild(pSt);
+    var pMeta = el("p");
+    var smMeta = el("small", null, "Record ID " + String(row.id) + " · submitted " + fmtDate(row.created_at) + (row.verified_at ? " · verified " + fmtDate(row.verified_at) : ""));
+    pMeta.appendChild(smMeta);
+    shared.appendChild(pMeta);
+    var pBind = el("p");
+    var smBind = el("small");
+    appendMixed(smBind, [
+      "Linked to this account by e-mail ", el("strong", null, row.email || o.u.email || "?"),
+      "; while ", el("strong", null, String(st || "unset")),
+      " the record stays out of the public directory; only administrators can change this status."
+    ]);
+    pBind.appendChild(smBind);
+    shared.appendChild(pBind);
 
     if(st === "verified"){
-      // Verified row always reads through the public policy — if we got here,
-      // the page-level load failed after the status was known (defensive).
-      title.innerHTML = 'Organization workspace <span class="pill-gold">LOAD ERROR</span>';
-      line.innerHTML = 'Signed in as <strong>' + esc(o.u.email || "?") + '</strong> · your record is verified, but the workspace data did not load.';
-      body.innerHTML = '<div class="notice rv">Your organization record is verified, but loading the workspace data failed. Reload the page; if it persists, <a class="link" href="contact.html">contact support</a>.</div>'
-        + shared + '<p><a class="btn btn-secondary" href="account.html">My account</a></p>' + stamp();
+      setMixed(title, ["Organization workspace ", el("span", "pill-gold", "LOAD ERROR")]);
+      setMixed(line, [
+        "Signed in as ", el("strong", null, o.u.email || "?"),
+        " · your record is verified, but the workspace data did not load."
+      ]);
+      var nLoad = el("div", "notice rv");
+      appendMixed(nLoad, [
+        "Your organization record is verified, but loading the workspace data failed. Reload the page; if it persists, ",
+        makeLink("contact.html", "contact support", "link"), "."
+      ]);
+      var pLoad = el("p");
+      pLoad.appendChild(makeLink("account.html", "My account", "btn btn-secondary"));
+      body.appendChild(nLoad); body.appendChild(shared); body.appendChild(pLoad); body.appendChild(makeStamp());
       return;
     }
     if(st === "pending"){
-      title.innerHTML = 'Organization workspace <span class="pill-gold">PENDING VERIFICATION</span>';
-      line.innerHTML = 'Signed in as <strong>' + esc(o.u.email || "?") + '</strong> · your organization record is awaiting an administrator\'s review.';
-      body.innerHTML = '<div class="notice rv"><strong>Under review.</strong> Your details stay private and the workspace opens on this page automatically once an administrator sets the record to <code>verified</code>. Decisions are made from the application in the admin dashboard; this page never approves anything.</div>'
-        + shared + '<p><a class="btn btn-secondary" href="account.html">My account</a> <a class="btn btn-outline" href="contact.html">Contact</a></p>' + stamp();
+      setMixed(title, ["Organization workspace ", el("span", "pill-gold", "PENDING VERIFICATION")]);
+      setMixed(line, [
+        "Signed in as ", el("strong", null, o.u.email || "?"),
+        " · your organization record is awaiting an administrator's review."
+      ]);
+      var nPend = el("div", "notice rv");
+      appendMixed(nPend, [
+        el("strong", null, "Under review."),
+        " Your details stay private and the workspace opens on this page automatically once an administrator sets the record to ",
+        el("code", null, "verified"),
+        ". Decisions are made from the application in the admin dashboard; this page never approves anything."
+      ]);
+      var pPend = el("p");
+      appendMixed(pPend, [
+        makeLink("account.html", "My account", "btn btn-secondary"), " ",
+        makeLink("contact.html", "Contact", "btn btn-outline")
+      ]);
+      body.appendChild(nPend); body.appendChild(shared); body.appendChild(pPend); body.appendChild(makeStamp());
       return;
     }
     if(st === "rejected"){
-      title.innerHTML = 'Organization workspace <span class="pill-red">APPLICATION REJECTED</span>';
-      line.innerHTML = 'Signed in as <strong>' + esc(o.u.email || "?") + '</strong> · an administrator reviewed this record and did not approve it.';
-      body.innerHTML = '<div class="notice rv"><strong>Rejected; private.</strong> The record stays out of the public directory and this workspace stays closed. If you need clarification, contact RightAware; decisions are made by an administrator from the record, never from this page.</div>'
-        + shared + '<p><a class="btn btn-primary" href="contact.html">Contact RightAware</a> <a class="btn btn-secondary" href="account.html">My account</a></p>' + stamp();
+      setMixed(title, ["Organization workspace ", el("span", "pill-red", "APPLICATION REJECTED")]);
+      setMixed(line, [
+        "Signed in as ", el("strong", null, o.u.email || "?"),
+        " · an administrator reviewed this record and did not approve it."
+      ]);
+      var nRej = el("div", "notice rv");
+      appendMixed(nRej, [
+        el("strong", null, "Rejected; private."),
+        " The record stays out of the public directory and this workspace stays closed. If you need clarification, contact RightAware; decisions are made by an administrator from the record, never from this page."
+      ]);
+      var pRej = el("p");
+      appendMixed(pRej, [
+        makeLink("contact.html", "Contact RightAware", "btn btn-primary"), " ",
+        makeLink("account.html", "My account", "btn btn-secondary")
+      ]);
+      body.appendChild(nRej); body.appendChild(shared); body.appendChild(pRej); body.appendChild(makeStamp());
       return;
     }
-    title.innerHTML = 'Organization workspace <span class="pill-gold">NOT VERIFIED</span>';
-    line.innerHTML = 'Signed in as <strong>' + esc(o.u.email || "?") + '</strong> · this record has never been verified (status: <strong>' + esc(String(st || "unset")) + '</strong>).';
-    body.innerHTML = '<div class="notice rv">The record linked to this account is <strong>' + esc(String(st || "unset")) + '</strong>. Unverified organizations never receive verified-organization privileges: the public directory reads only <code>verified</code> rows, and this page shows no workspace either.</div>'
-      + shared + '<p><a class="btn btn-secondary" href="account.html">My account</a> <a class="btn btn-outline" href="signup.html">Sign Up</a></p>' + stamp();
+    setMixed(title, ["Organization workspace ", el("span", "pill-gold", "NOT VERIFIED")]);
+    setMixed(line, [
+      "Signed in as ", el("strong", null, o.u.email || "?"),
+      " · this record has never been verified (status: ", el("strong", null, String(st || "unset")), ")."
+    ]);
+    var nUnv = el("div", "notice rv");
+    appendMixed(nUnv, [
+      "The record linked to this account is ", el("strong", null, String(st || "unset")),
+      ". Unverified organizations never receive verified-organization privileges: the public directory reads only ",
+      el("code", null, "verified"),
+      " rows, and this page shows no workspace either."
+    ]);
+    var pUnv = el("p");
+    appendMixed(pUnv, [
+      makeLink("account.html", "My account", "btn btn-secondary"), " ",
+      makeLink("signup.html", "Sign Up", "btn btn-outline")
+    ]);
+    body.appendChild(nUnv); body.appendChild(shared); body.appendChild(pUnv); body.appendChild(makeStamp());
   }
 
   /* ==================== data reads (all server-side, all own rows) ==================== */
@@ -353,15 +558,29 @@
   }
 
   /* ==================== WORKSPACE ==================== */
-  function tabsHtml(tabs, label){
-    return '<div class="ws-tabs" role="tablist" aria-label="' + esc(label) + '">'
-      + tabs.map(function(t, i){
-          return '<button role="tab" id="' + t[0] + '" aria-selected="' + (i === 0 ? "true" : "false") + '" aria-controls="' + t[1] + '">' + t[2] + '</button>';
-        }).join("")
-      + '</div>'
-      + tabs.map(function(t, i){
-          return '<div id="' + t[1] + '" role="tabpanel" aria-labelledby="' + t[0] + '"' + (i === 0 ? "" : " hidden") + '></div>';
-        }).join("");
+  function mountTabs(container, tabs, label){
+    clearEl(container);
+    var tablist = el("div", "ws-tabs");
+    tablist.setAttribute("role", "tablist");
+    tablist.setAttribute("aria-label", label);
+    tabs.forEach(function(t, i){
+      var b = el("button", null, t[2]);
+      b.type = "button";
+      b.id = t[0];
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", i === 0 ? "true" : "false");
+      b.setAttribute("aria-controls", t[1]);
+      tablist.appendChild(b);
+    });
+    container.appendChild(tablist);
+    tabs.forEach(function(t, i){
+      var p = el("div");
+      p.id = t[1];
+      p.setAttribute("role", "tabpanel");
+      p.setAttribute("aria-labelledby", t[0]);
+      if(i !== 0) p.hidden = true;
+      container.appendChild(p);
+    });
   }
   function wireTabs(tabs){
     tabs.forEach(function(t){
@@ -383,6 +602,9 @@
   }
 
   function renderOverview(){
+    var panel = byId("panelOv");
+    if(!panel) return;
+    clearEl(panel);
     var row = ws.row;
     var c = completeness(row);
     var unread = ws.notifs.rows.filter(function(n){ return !n.read; }).length;
@@ -390,69 +612,162 @@
     var errs = [];
     if(ws.contacts.error) errs.push("contacts: " + ws.contacts.error + " (published hotlines read through policy pub_read_contacts: base schema, verified rows only)");
     if(ws.notifs.error) errs.push("notifications: " + ws.notifs.error + " (policy own_notif from the base schema)");
-    byId("panelOv").innerHTML =
-      '<div class="section-head"><span class="eyebrow">Overview</span><h2>Your organization at a glance</h2>'
-      + '<p class="form-note">build: ' + BUILD + ' · every value below is read live from the database on this load.</p></div>'
-      + '<div class="ws-grid">'
-      + stat("Verification status", pill(row.verification_status || "unset"),
-            (row.verified_at ? "verified " + fmtDate(row.verified_at) : "awaiting / not verified") + " · this status alone decides directory exposure")
-      + stat("Profile completeness", '<strong>' + c.pct + '%</strong>', c.done + " of " + c.total + " profile fields filled (computed from the fields on this page)")
-      + stat("Areas of work", esc(arr(row.services) || "Not set"), "From your profile: editable in the Profile tab")
-      + stat("Specialization", esc(row.specialization || "Not set"), "Shown publicly on your directory card")
-      + stat("Location", esc(row.location || row.address || "Not set"), row.location && row.address ? "address on file" : "from your profile")
-      + stat("Activity", esc(String(unread)), "unread notification" + (unread === 1 ? "" : "s") + " · " + hotlines + " published hotline" + (hotlines === 1 ? "" : "s"))
-      + '</div>'
-      + (errs.length ? '<div class="notice" style="margin-top:.9rem">Some database reads did not succeed: <strong>' + esc(errs.join(" · ")) + '</strong>. The sections above show what could be read; nothing is filled in to hide the gap.</div>' : '');
+
+    var head = makeSectionHead("Overview", "Your organization at a glance", null);
+    head.appendChild(el("p", "form-note", "build: " + BUILD + " · every value below is read live from the database on this load."));
+    panel.appendChild(head);
+
+    var grid = el("div", "ws-grid");
+    grid.appendChild(makeStat("Verification status", makePill(row.verification_status || "unset"),
+      (row.verified_at ? "verified " + fmtDate(row.verified_at) : "awaiting / not verified") + " · this status alone decides directory exposure"));
+    grid.appendChild(makeStat("Profile completeness", el("strong", null, c.pct + "%"),
+      c.done + " of " + c.total + " profile fields filled (computed from the fields on this page)"));
+    grid.appendChild(makeStat("Areas of work", arr(row.services) || "Not set", "From your profile: editable in the Profile tab"));
+    grid.appendChild(makeStat("Specialization", row.specialization || "Not set", "Shown publicly on your directory card"));
+    grid.appendChild(makeStat("Location", row.location || row.address || "Not set", row.location && row.address ? "address on file" : "from your profile"));
+    grid.appendChild(makeStat("Activity", String(unread), "unread notification" + (unread === 1 ? "" : "s") + " · " + hotlines + " published hotline" + (hotlines === 1 ? "" : "s")));
+    panel.appendChild(grid);
+
+    if(errs.length){
+      var errNotice = el("div", "notice");
+      errNotice.style.marginTop = ".9rem";
+      appendMixed(errNotice, [
+        "Some database reads did not succeed: ",
+        el("strong", null, errs.join(" · ")),
+        ". The sections above show what could be read; nothing is filled in to hide the gap."
+      ]);
+      panel.appendChild(errNotice);
+    }
   }
 
   function logoUrl(path){
-    if(!path) return "";
-    if(/^https?:/i.test(path)) return path;
+    if(typeof path !== "string") return "";
+    var clean = path.trim();
+    if(!clean || /[\x00-\x1F\x7F]/.test(clean)) return "";
+    if(/^https?:/i.test(clean)) return safeHttpUrl(clean);
+    if(clean.indexOf("..") !== -1) return "";
     try{
-      var r = RA_SUPA.client.storage.from("org-logos").getPublicUrl(path);
-      return (r && r.data && r.data.publicUrl) ? r.data.publicUrl : "";
+      var r = RA_SUPA.client.storage.from("org-logos").getPublicUrl(clean);
+      return (r && r.data && r.data.publicUrl) ? safeHttpUrl(r.data.publicUrl) : "";
     }catch(_){ return ""; }
   }
   function bindLogo(){
     var im = byId("pfPhoto");
     if(!im || im.tagName !== "IMG") return;
     im.onerror = function(){
-      var d = document.createElement("div");
-      d.className = "ws-photo"; d.id = "pfPhoto";
-      d.textContent = String((ws.row && ws.row.name) || "?").charAt(0);
+      var d = el("div", "ws-photo", String((ws.row && ws.row.name) || "?").trim().charAt(0) || "?");
+      d.id = "pfPhoto";
       if(im.parentNode) im.parentNode.replaceChild(d, im);
       var n = byId("pfPhotoNote");
       if(n) n.textContent = "The uploaded logo could not be loaded from storage: check that the org-logos bucket is public (docs/SETUP.md). The stored path is still saved on your record.";
     };
   }
+  function makeField(labelText, inputEl){
+    var lbl = el("label", null, labelText);
+    lbl.appendChild(inputEl);
+    return lbl;
+  }
   function renderProfile(){
+    var panel = byId("panelPf");
+    if(!panel) return;
+    clearEl(panel);
     var row = ws.row, url = logoUrl(row.logo_path);
-    byId("panelPf").innerHTML =
-      '<div class="section-head"><span class="eyebrow">Profile</span><h2>Organization profile</h2>'
-      + '<p>Edit what ordinary visitors are allowed to see. Save re-reads the record from the database: the page never reports success it did not verify.</p></div>'
-      + '<div class="ws-form">'
-      + '<div class="ws-actions" style="margin-bottom:1rem;align-items:center">'
-        + (url ? '<img loading="lazy" class="ws-photo" id="pfPhoto" src="' + esc(url) + '" alt="Organization logo"/>'
-               : '<div class="ws-photo" id="pfPhoto" aria-hidden="true">' + esc(String(row.name || "?").charAt(0)) + '</div>')
-        + '<div><label style="margin:0">Organization logo<input type="file" id="pfFile" accept="image/jpeg,image/png,image/webp,image/gif"/></label>'
-        + '<div class="ws-actions"><button type="button" class="btn btn-outline btn-sm" id="pfPhotoBtn">Upload logo</button></div>'
-        + '<small id="pfPhotoNote" class="form-note">' + (url ? 'Stored under your own folder in the <code>org-logos</code> bucket.' : 'JPG, PNG, WebP or GIF up to 2 MB. The public directory card shows no logo today; it appears here on your workspace.') + '</small></div>'
-      + '</div>'
-      + '<input type="hidden" id="pfPhotoPath" value="' + esc(row.logo_path || "") + '"/>'
-      + '<form id="pfForm">'
-      + '<label>Organization name *<input id="pfName" value="' + esc(row.name || "") + '" required maxlength="160"/></label>'
-      + '<label>About / description<textarea id="pfDesc" maxlength="2000">' + esc(row.description || "") + '</textarea></label>'
-      + '<label>Areas of work (comma-separated)<input id="pfServices" value="' + esc(arr(row.services)) + '" maxlength="400"/></label>'
-      + '<div class="form-row"><label>Specialization<input id="pfSpec" value="' + esc(row.specialization || "") + '" maxlength="200"/></label>'
-      + '<label>Location<input id="pfLoc" value="' + esc(row.location || "") + '" maxlength="160"/></label></div>'
-      + '<label>Address<textarea id="pfAddr" maxlength="400">' + esc(row.address || "") + '</textarea></label>'
-      + '<div class="form-row"><label>Phone<input id="pfPhone" value="' + esc(row.phone || "") + '" maxlength="80"/></label>'
-      + '<label>Website<input id="pfWeb" value="' + esc(row.website || "") + '" maxlength="240" placeholder="https://…"/></label></div>'
-      + '<div class="ws-actions"><button class="btn btn-primary" type="button" id="pfSave">Save profile</button>'
-      + '<a class="btn btn-secondary btn-sm" href="account.html">My account</a></div>'
-      + '<p class="ws-out" id="pfOut"></p>'
-      + '<p class="form-note">Saved through <code>ra_update_own_organization</code>: a server-side function that re-checks the record belongs to your sign-in e-mail and updates only these fields. Verification status, the application e-mail and IDs are not in its whitelist: the database refuses to change them through this path, and the direct table remains administrator/editor-only.</p>'
-      + '</form></div>';
+
+    panel.appendChild(makeSectionHead("Profile", "Organization profile",
+      "Edit what ordinary visitors are allowed to see. Save re-reads the record from the database: the page never reports success it did not verify."));
+
+    var formWrap = el("div", "ws-form");
+    var logoActions = el("div", "ws-actions");
+    logoActions.style.marginBottom = "1rem";
+    logoActions.style.alignItems = "center";
+
+    if(url){
+      var img = el("img", "ws-photo");
+      img.id = "pfPhoto"; img.loading = "lazy"; img.alt = "Organization logo"; img.src = url;
+      logoActions.appendChild(img);
+    } else {
+      var placeholder = el("div", "ws-photo", String(row.name || "?").trim().charAt(0) || "?");
+      placeholder.id = "pfPhoto";
+      placeholder.setAttribute("aria-hidden", "true");
+      logoActions.appendChild(placeholder);
+    }
+
+    var uploadCol = el("div");
+    var fileInp = el("input");
+    fileInp.type = "file"; fileInp.id = "pfFile"; fileInp.accept = "image/jpeg,image/png,image/webp,image/gif";
+    var fileLbl = makeField("Organization logo", fileInp);
+    fileLbl.style.margin = "0";
+    uploadCol.appendChild(fileLbl);
+
+    var uploadBtnRow = el("div", "ws-actions");
+    var uploadBtn = el("button", "btn btn-outline btn-sm", "Upload logo");
+    uploadBtn.type = "button"; uploadBtn.id = "pfPhotoBtn";
+    uploadBtnRow.appendChild(uploadBtn);
+    uploadCol.appendChild(uploadBtnRow);
+
+    var photoNote = el("small", "form-note");
+    photoNote.id = "pfPhotoNote";
+    if(url){
+      appendMixed(photoNote, ["Stored under your own folder in the ", el("code", null, "org-logos"), " bucket."]);
+    } else {
+      photoNote.textContent = "JPG, PNG, WebP or GIF up to 2 MB. The public directory card shows no logo today; it appears here on your workspace.";
+    }
+    uploadCol.appendChild(photoNote);
+    logoActions.appendChild(uploadCol);
+    formWrap.appendChild(logoActions);
+
+    var hiddenPath = el("input");
+    hiddenPath.type = "hidden"; hiddenPath.id = "pfPhotoPath"; hiddenPath.value = row.logo_path || "";
+    formWrap.appendChild(hiddenPath);
+
+    var pfForm = el("form");
+    pfForm.id = "pfForm";
+
+    var nameInp = el("input"); nameInp.id = "pfName"; nameInp.required = true; nameInp.maxLength = 160; nameInp.value = row.name || "";
+    var descTa = el("textarea"); descTa.id = "pfDesc"; descTa.maxLength = 2000; descTa.value = row.description || "";
+    var svcInp = el("input"); svcInp.id = "pfServices"; svcInp.maxLength = 400; svcInp.value = arr(row.services);
+
+    var specRow = el("div", "form-row");
+    var specInp = el("input"); specInp.id = "pfSpec"; specInp.maxLength = 200; specInp.value = row.specialization || "";
+    var locInp = el("input"); locInp.id = "pfLoc"; locInp.maxLength = 160; locInp.value = row.location || "";
+    specRow.appendChild(makeField("Specialization", specInp));
+    specRow.appendChild(makeField("Location", locInp));
+
+    var addrTa = el("textarea"); addrTa.id = "pfAddr"; addrTa.maxLength = 400; addrTa.value = row.address || "";
+
+    var contactRow = el("div", "form-row");
+    var phoneInp = el("input"); phoneInp.id = "pfPhone"; phoneInp.maxLength = 80; phoneInp.value = row.phone || "";
+    var webInp = el("input"); webInp.id = "pfWeb"; webInp.maxLength = 240; webInp.placeholder = "https://…"; webInp.value = row.website || "";
+    contactRow.appendChild(makeField("Phone", phoneInp));
+    contactRow.appendChild(makeField("Website", webInp));
+
+    var btnRow = el("div", "ws-actions");
+    var saveBtn = el("button", "btn btn-primary", "Save profile");
+    saveBtn.type = "button"; saveBtn.id = "pfSave";
+    btnRow.appendChild(saveBtn);
+    btnRow.appendChild(makeLink("account.html", "My account", "btn btn-secondary btn-sm"));
+
+    var pfOut = el("p", "ws-out");
+    pfOut.id = "pfOut";
+
+    var pfNote = el("p", "form-note");
+    appendMixed(pfNote, [
+      "Saved through ", el("code", null, "ra_update_own_organization"),
+      ": a server-side function that re-checks the record belongs to your sign-in e-mail and updates only these fields. Verification status, the application e-mail and IDs are not in its whitelist: the database refuses to change them through this path, and the direct table remains administrator/editor-only."
+    ]);
+
+    pfForm.appendChild(makeField("Organization name *", nameInp));
+    pfForm.appendChild(makeField("About / description", descTa));
+    pfForm.appendChild(makeField("Areas of work (comma-separated)", svcInp));
+    pfForm.appendChild(specRow);
+    pfForm.appendChild(makeField("Address", addrTa));
+    pfForm.appendChild(contactRow);
+    pfForm.appendChild(btnRow);
+    pfForm.appendChild(pfOut);
+    pfForm.appendChild(pfNote);
+    formWrap.appendChild(pfForm);
+    panel.appendChild(formWrap);
+
     bindLogo();
     byId("pfSave").addEventListener("click", saveProfile);
     byId("pfForm").addEventListener("submit", function(e){ e.preventDefault(); saveProfile(); });
@@ -460,9 +775,9 @@
   }
 
   function outMsg(id, msg, isErr){
-    var el = byId(id); if(!el) return;
-    el.className = "ws-out" + (isErr ? " err" : "");
-    el.textContent = msg;
+    var elOut = byId(id); if(!elOut) return;
+    elOut.className = "ws-out" + (isErr ? " err" : "");
+    elOut.textContent = msg;
   }
   function saveHint(err){
     return /does not exist|schema cache/i.test(String(err))
@@ -471,6 +786,11 @@
   }
   function saveProfile(){
     if(!ws || !ws.row) return;
+    var rawWeb = byId("pfWeb").value.trim();
+    if(rawWeb && !safeHttpUrl(rawWeb)){
+      outMsg("pfOut", "Website must be a valid https:// or http:// URL.", true);
+      return;
+    }
     var args = {
       p_id: ws.row.id,
       p_name: byId("pfName").value.trim(),
@@ -481,7 +801,7 @@
       p_location: byId("pfLoc").value.trim(),
       p_address: byId("pfAddr").value,
       p_phone: byId("pfPhone").value.trim(),
-      p_website: byId("pfWeb").value.trim()
+      p_website: rawWeb
     };
     if(!args.p_name){ outMsg("pfOut", "Organization name is required: the database rejects an empty name too.", true); return; }
     outMsg("pfOut", "Saving to the database…", false);
@@ -495,7 +815,7 @@
         }
         ws.row = back.row;
         outMsg("pfOut", "Saved; re-read from the database just now: " + (ws.row.name || "") + " · " + completeness(ws.row).pct + "% complete.", false);
-        renderOverview(); renderPreview();
+        renderOverview(); renderPreview(); renderContacts();
         var im = byId("pfPhoto"), url = logoUrl(ws.row.logo_path);
         if(im && url && im.tagName === "IMG"){ im.src = url; }
       });
@@ -526,8 +846,8 @@
       if(im){
         if(im.tagName === "IMG"){ im.src = url; }
         else{
-          var img = document.createElement("img");
-          img.className = "ws-photo"; img.id = "pfPhoto"; img.alt = "Organization logo"; img.src = url;
+          var img = el("img", "ws-photo");
+          img.id = "pfPhoto"; img.alt = "Organization logo"; img.src = url;
           im.parentNode.replaceChild(img, im);
           bindLogo();
         }
@@ -539,89 +859,174 @@
   }
 
   function renderPreview(){
+    var panel = byId("panelPv");
+    if(!panel) return;
+    clearEl(panel);
     var row = ws.row;
     var svc = arr(row.services);
-    var site = (row.website && /^https?:\/\//i.test(row.website)) ? row.website : "";
+    var site = safeHttpUrl(row.website);
     var place = [row.location, row.address].filter(Boolean).join(" · ");
-    var card = '<article class="card rv">'
-      + '<span class="pill-green">VERIFIED ORGANIZATION</span>'
-      + '<h3 style="margin-top:.5rem">' + esc(row.name || "") + '</h3>'
-      + (row.specialization ? '<p><small>' + esc(row.specialization) + '</small></p>' : '')
-      + (row.description ? '<p>' + esc(row.description) + '</p>' : '')
-      + (svc ? '<p><small><strong>Services:</strong> ' + esc(svc) + '</small></p>' : '')
-      + (place ? '<p><small>' + esc(place) + '</small></p>' : '')
-      + (site ? '<p><small><a class="link" href="' + esc(site) + '" target="_blank" rel="noopener">Visit website</a></small></p>' : '')
-      + '</article>';
-    byId("panelPv").innerHTML =
-      '<div class="section-head"><span class="eyebrow">Public directory profile</span><h2>Exactly what ordinary visitors see</h2>'
-      + '<p>Rendered from your record with the same markup the public directory (<a class="link" href="organizations.html">organizations.html</a>) uses for verified organizations.</p></div>'
-      + '<div class="ws-preview">' + card + '</div>'
-      + '<ul class="ws-privacy">'
-      + '<li><strong>Shown publicly:</strong> name, specialization, description, areas of work (services), location, address, website link and the VERIFIED badge, only ever after an administrator approves the record.</li>'
-      + '<li><strong>Never shown publicly:</strong> the application e-mail (the address that owns this record), phone number, logo path, verification source and notes, timestamps, notifications and anything a client shared privately. <strong>Also note:</strong> e-mail and phone are intentionally absent from the card; visitors use RightAware\'s contact channel instead.</li>'
-      + '</ul>';
+
+    panel.appendChild(makeSectionHead("Public directory profile", "Exactly what ordinary visitors see", [
+      "Rendered from your record with the same markup the public directory (",
+      makeLink("organizations.html", "organizations.html", "link"),
+      ") uses for verified organizations."
+    ]));
+
+    var wrap = el("div", "ws-preview");
+    var card = el("article", "card rv");
+    card.appendChild(el("span", "pill-green", "VERIFIED ORGANIZATION"));
+    var h3 = el("h3", null, row.name || "");
+    h3.style.marginTop = ".5rem";
+    card.appendChild(h3);
+    if(row.specialization){ var pSpec = el("p"); pSpec.appendChild(el("small", null, row.specialization)); card.appendChild(pSpec); }
+    if(row.description){ card.appendChild(el("p", null, row.description)); }
+    if(svc){
+      var pSvc = el("p"); var smSvc = el("small");
+      appendMixed(smSvc, [el("strong", null, "Services:"), " ", svc]);
+      pSvc.appendChild(smSvc); card.appendChild(pSvc);
+    }
+    if(place){ var pPlace = el("p"); pPlace.appendChild(el("small", null, place)); card.appendChild(pPlace); }
+    if(site){
+      var pSite = el("p"); var smSite = el("small");
+      smSite.appendChild(makeLink(site, "Visit website", "link", true));
+      pSite.appendChild(smSite); card.appendChild(pSite);
+    }
+    wrap.appendChild(card);
+    panel.appendChild(wrap);
+
+    var ul = el("ul", "ws-privacy");
+    var li1 = el("li");
+    appendMixed(li1, [el("strong", null, "Shown publicly:"), " name, specialization, description, areas of work (services), location, address, website link and the VERIFIED badge, only ever after an administrator approves the record."]);
+    var li2 = el("li");
+    appendMixed(li2, [el("strong", null, "Never shown publicly:"), " the application e-mail (the address that owns this record), phone number, logo path, verification source and notes, timestamps, notifications and anything a client shared privately. ", el("strong", null, "Also note:"), " e-mail and phone are intentionally absent from the card; visitors use RightAware's contact channel instead."]);
+    ul.appendChild(li1); ul.appendChild(li2);
+    panel.appendChild(ul);
   }
 
   function renderContacts(){
+    var panel = byId("panelCt");
+    if(!panel) return;
+    clearEl(panel);
     var res = ws.contacts;
     var row = ws.row;
-    var errs = res.error
-      ? errBox("Could not read published contacts", res.error + " (hotlines are read through policy pub_read_contacts: base schema, verified rows only)")
-      : "";
-    var rows = res.rows;
     var place = [row.location, row.address].filter(Boolean).join(" · ");
-    var head = '<div class="section-head"><span class="eyebrow">Contacts & inquiries</span><h2>Published contacts and help links</h2>'
-      + '<p>Everything here is read from the database or links to real RightAware channels; no placeholder contact entries are ever generated.</p></div>';
-    var hotlines = errs ? errs
-      : (rows.length
-        ? '<div class="ws-list">' + rows.map(function(c){
-            return '<div class="ws-item"><div class="ws-meta">' + (c.verified ? '<span class="pill-green">VERIFIED</span>' : '<span class="pill-gold">UNVERIFIED</span>')
-              + (c.state ? ' <span>' + esc(c.state) + '</span>' : '') + '</div>'
-              + '<h4>' + esc(c.label || c.channel || "Contact") + '</h4>'
-              + '<p>' + esc(c.value || "") + '</p></div>';
-          }).join("") + '</div>'
-        : '<p class="empty">No published hotlines for this record yet. Hotlines appear once they are added and verified on the organization record; this page never invents contact entries.</p>');
-    byId("panelCt").innerHTML = head + hotlines
-      + '<div class="ws-grid" style="margin-top:1rem">'
-      + stat("Location", esc(place || "Not set"), "address on your record")
-      + stat("Phone", esc(row.phone || "Not set"), "shown to administrators, not on the public card")
-      + stat("Website", row.website ? '<small style="font-size:.95rem"><a class="link" href="' + esc(row.website) + '" target="_blank" rel="noopener">' + esc(row.website) + '</a></small>' : esc("Not set"), "published on your directory card when it is a full http(s) URL")
-      + '</div>'
-      + '<div class="notice" style="margin-top:.9rem"><strong>Inquiries:</strong> organization inquiries are routed through RightAware\'s contact channel; the schema has no organization-linked inquiry table yet, so this section deliberately shows nothing else. Help and resource information lives on <a class="link" href="resources.html">Resources</a> and <a class="link" href="help.html">Get Help</a>; inquiries reach the team via <a class="link" href="contact.html">Contact</a>. No fake inquiry entries are ever shown.</div>';
+
+    panel.appendChild(makeSectionHead("Contacts & inquiries", "Published contacts and help links",
+      "Everything here is read from the database or links to real RightAware channels; no placeholder contact entries are ever generated."));
+
+    if(res.error){
+      panel.appendChild(makeErrBox("Could not read published contacts", res.error + " (hotlines are read through policy pub_read_contacts: base schema, verified rows only)"));
+    } else if(res.rows.length){
+      var list = el("div", "ws-list");
+      res.rows.forEach(function(c){
+        var item = el("div", "ws-item");
+        var meta = el("div", "ws-meta");
+        meta.appendChild(c.verified ? el("span", "pill-green", "VERIFIED") : el("span", "pill-gold", "UNVERIFIED"));
+        if(c.state){
+          meta.appendChild(document.createTextNode(" "));
+          meta.appendChild(el("span", null, c.state));
+        }
+        item.appendChild(meta);
+        item.appendChild(el("h4", null, c.label || c.channel || "Contact"));
+        item.appendChild(el("p", null, c.value || ""));
+        list.appendChild(item);
+      });
+      panel.appendChild(list);
+    } else {
+      panel.appendChild(el("p", "empty", "No published hotlines for this record yet. Hotlines appear once they are added and verified on the organization record; this page never invents contact entries."));
+    }
+
+    var grid = el("div", "ws-grid");
+    grid.style.marginTop = "1rem";
+    grid.appendChild(makeStat("Location", place || "Not set", "address on your record"));
+    grid.appendChild(makeStat("Phone", row.phone || "Not set", "shown to administrators, not on the public card"));
+
+    var siteHref = safeHttpUrl(row.website);
+    var webVal;
+    if(siteHref){
+      webVal = el("small");
+      webVal.style.fontSize = ".95rem";
+      webVal.appendChild(makeLink(siteHref, row.website, "link", true));
+    } else if(row.website){
+      webVal = el("small", null, String(row.website) + " (blocked: http/https required)");
+      webVal.style.fontSize = ".9rem";
+    } else {
+      webVal = "Not set";
+    }
+    grid.appendChild(makeStat("Website", webVal, "published on your directory card when it is a full http(s) URL"));
+    panel.appendChild(grid);
+
+    var notice = el("div", "notice");
+    notice.style.marginTop = ".9rem";
+    appendMixed(notice, [
+      el("strong", null, "Inquiries:"),
+      " organization inquiries are routed through RightAware's contact channel; the schema has no organization-linked inquiry table yet, so this section deliberately shows nothing else. Help and resource information lives on ",
+      makeLink("resources.html", "Resources", "link"),
+      " and ",
+      makeLink("help.html", "Get Help", "link"),
+      "; inquiries reach the team via ",
+      makeLink("contact.html", "Contact", "link"),
+      ". No fake inquiry entries are ever shown."
+    ]);
+    panel.appendChild(notice);
   }
 
   function renderNotifs(){
     var res = ws.notifs;
     var box = byId("panelNt");
+    if(!box) return;
+    clearEl(box);
     if(res.error){
-      box.innerHTML = '<div class="section-head"><span class="eyebrow">Notifications</span><h2>Notifications</h2></div>'
-        + errBox("Could not read your notifications", res.error + " (your own notifications are read through policy own_notif, base schema)") + stamp();
+      box.appendChild(makeSectionHead("Notifications", "Notifications", null));
+      box.appendChild(makeErrBox("Could not read your notifications", res.error + " (your own notifications are read through policy own_notif, base schema)"));
+      box.appendChild(makeStamp());
       return;
     }
     var rows = res.rows;
     var unread = rows.filter(function(n){ return !n.read; }).length;
-    box.innerHTML =
-      '<div class="section-head"><span class="eyebrow">Notifications</span><h2>' + rows.length + ' notification' + (rows.length === 1 ? "" : "s")
-      + (unread ? " · " + unread + " unread" : "") + '</h2>'
-      + '<p>Stored in the notifications table for your account only; row-level security keeps other accounts\' notifications invisible.</p>'
-      + (rows.length ? '<div class="ws-actions"><button class="btn btn-secondary btn-sm" id="ntMarkAll"' + (unread ? "" : " disabled") + '>Mark all read</button></div>' : '')
-      + '<p class="ws-out" id="ntOut">' + esc(ntMsg) + '</p></div>'
-      + (rows.length
-        ? '<div class="ws-list">' + rows.map(function(n){
-            return '<div class="ws-item"><div class="ws-meta">'
-              + (n.read ? '<span class="tag">Read</span>' : '<span class="pill-gold">UNREAD</span>')
-              + ' <span>' + esc(fmtDate(n.created_at)) + '</span></div>'
-              + '<h4>' + esc(n.title || "(no title)") + '</h4>'
-              + (n.body ? '<p>' + esc(n.body) + '</p>' : '')
-              + (n.read ? '' : '<div class="ws-actions"><button class="btn btn-outline btn-sm" type="button" data-notif="' + esc(n.id) + '">Mark read</button></div>')
-              + '</div>';
-          }).join("") + '</div>'
-        : '<p class="empty">No notifications yet; nothing is generated for display. Entries appear here with an unread badge when a real event happens for your account (application decisions and other workflow events).</p>');
-    var mb = byId("ntMarkAll");
-    if(mb) mb.addEventListener("click", markAllRead);
-    Array.prototype.forEach.call(box.querySelectorAll("[data-notif]"), function(b){
-      b.addEventListener("click", function(){ markRead(b.getAttribute("data-notif")); });
-    });
+    var head = makeSectionHead("Notifications",
+      rows.length + " notification" + (rows.length === 1 ? "" : "s") + (unread ? " · " + unread + " unread" : ""),
+      "Stored in the notifications table for your account only; row-level security keeps other accounts' notifications invisible.");
+    if(rows.length){
+      var actWrap = el("div", "ws-actions");
+      var markAllBtn = el("button", "btn btn-secondary btn-sm", "Mark all read");
+      markAllBtn.type = "button"; markAllBtn.id = "ntMarkAll";
+      if(!unread) markAllBtn.disabled = true;
+      markAllBtn.addEventListener("click", markAllRead);
+      actWrap.appendChild(markAllBtn);
+      head.appendChild(actWrap);
+    }
+    var ntOut = el("p", "ws-out", ntMsg);
+    ntOut.id = "ntOut";
+    head.appendChild(ntOut);
+    box.appendChild(head);
+
+    if(rows.length){
+      var list = el("div", "ws-list");
+      rows.forEach(function(n){
+        var item = el("div", "ws-item");
+        var meta = el("div", "ws-meta");
+        meta.appendChild(n.read ? el("span", "tag", "Read") : el("span", "pill-gold", "UNREAD"));
+        meta.appendChild(document.createTextNode(" "));
+        meta.appendChild(el("span", null, fmtDate(n.created_at)));
+        item.appendChild(meta);
+        item.appendChild(el("h4", null, n.title || "(no title)"));
+        if(n.body) item.appendChild(el("p", null, n.body));
+        if(!n.read){
+          var acts = el("div", "ws-actions");
+          var b = el("button", "btn btn-outline btn-sm", "Mark read");
+          b.type = "button";
+          b.addEventListener("click", function(){ markRead(n.id); });
+          acts.appendChild(b);
+          item.appendChild(acts);
+        }
+        list.appendChild(item);
+      });
+      box.appendChild(list);
+    } else {
+      box.appendChild(el("p", "empty", "No notifications yet; nothing is generated for display. Entries appear here with an unread badge when a real event happens for your account (application decisions and other workflow events)."));
+    }
   }
   function reloadNotifs(errMsg){
     if(errMsg){ ntMsg = errMsg; renderNotifs(); return Promise.resolve(); }
@@ -650,24 +1055,60 @@
   }
 
   function renderAccount(){
+    var panel = byId("panelAc");
+    if(!panel) return;
+    clearEl(panel);
     var row = ws.row;
-    byId("panelAc").innerHTML =
-      '<div class="section-head"><span class="eyebrow">Account & security</span><h2>Account, password, session</h2></div>'
-      + '<div class="cards-grid">'
-      + '<article class="card"><span class="tag">Account</span><h3>Security</h3>'
-      + '<p>Signed in as <strong>' + esc((uRef || {}).email || "?") + '</strong></p>'
-      + '<p><small>Organization record: <strong>' + esc(row.name || "?") + '</strong> · verification: ' + pill(row.verification_status || "unset") + '</small></p>'
-      + '<form id="pwForm"><label>New password<input type="password" id="pw1" autocomplete="new-password" minlength="8"/></label>'
-      + '<label>Confirm new password<input type="password" id="pw2" autocomplete="new-password" minlength="8"/></label>'
-      + '<div class="ws-actions"><button class="btn btn-primary btn-sm" type="button" id="pwBtn">Update password</button></div>'
-      + '<p class="ws-out" id="pwOut"></p></form>'
-      + '<p class="form-note">Password changes go through secure encrypted authentication on this signed-in session; the server applies them; this page only reports what the server answered.</p>'
-      + '<p><a class="link" href="account.html">My account: profile, saved items, sync →</a></p></article>'
-      + '<article class="card"><span class="tag">Session</span><h3>Sign out</h3>'
-      + '<p>Ends this session on this device. Your record and its status stay in the database; signing out changes nothing about them.</p>'
-      + '<div class="ws-actions"><button class="btn btn-secondary" type="button" id="acLogout">Log out</button>'
-      + '<a class="btn btn-outline btn-sm" href="index.html">Home</a></div></article>'
-      + '</div>';
+    panel.appendChild(makeSectionHead("Account & security", "Account, password, session", null));
+
+    var grid = el("div", "cards-grid");
+
+    var secCard = el("article", "card");
+    secCard.appendChild(el("span", "tag", "Account"));
+    secCard.appendChild(el("h3", null, "Security"));
+    var pSigned = el("p");
+    appendMixed(pSigned, ["Signed in as ", el("strong", null, (uRef || {}).email || "?")]);
+    secCard.appendChild(pSigned);
+    var pRec = el("p");
+    var smRec = el("small");
+    appendMixed(smRec, ["Organization record: ", el("strong", null, row.name || "?"), " · verification: ", makePill(row.verification_status || "unset")]);
+    pRec.appendChild(smRec);
+    secCard.appendChild(pRec);
+
+    var pwForm = el("form"); pwForm.id = "pwForm";
+    var pw1 = el("input"); pw1.type = "password"; pw1.id = "pw1"; pw1.autocomplete = "new-password"; pw1.minLength = 8;
+    var pw2 = el("input"); pw2.type = "password"; pw2.id = "pw2"; pw2.autocomplete = "new-password"; pw2.minLength = 8;
+    pwForm.appendChild(makeField("New password", pw1));
+    pwForm.appendChild(makeField("Confirm new password", pw2));
+    var pwActs = el("div", "ws-actions");
+    var pwBtn = el("button", "btn btn-primary btn-sm", "Update password");
+    pwBtn.type = "button"; pwBtn.id = "pwBtn";
+    pwActs.appendChild(pwBtn);
+    pwForm.appendChild(pwActs);
+    var pwOut = el("p", "ws-out"); pwOut.id = "pwOut";
+    pwForm.appendChild(pwOut);
+    secCard.appendChild(pwForm);
+
+    secCard.appendChild(el("p", "form-note", "Password changes go through secure encrypted authentication on this signed-in session; the server applies them; this page only reports what the server answered."));
+    var pAcc = el("p");
+    pAcc.appendChild(makeLink("account.html", "My account: profile, saved items, sync →", "link"));
+    secCard.appendChild(pAcc);
+
+    var sessCard = el("article", "card");
+    sessCard.appendChild(el("span", "tag", "Session"));
+    sessCard.appendChild(el("h3", null, "Sign out"));
+    sessCard.appendChild(el("p", null, "Ends this session on this device. Your record and its status stay in the database; signing out changes nothing about them."));
+    var sessActs = el("div", "ws-actions");
+    var acLogout = el("button", "btn btn-secondary", "Log out");
+    acLogout.type = "button"; acLogout.id = "acLogout";
+    sessActs.appendChild(acLogout);
+    sessActs.appendChild(makeLink("index.html", "Home", "btn btn-outline btn-sm"));
+    sessCard.appendChild(sessActs);
+
+    grid.appendChild(secCard);
+    grid.appendChild(sessCard);
+    panel.appendChild(grid);
+
     byId("pwBtn").addEventListener("click", changePassword);
     byId("pwForm").addEventListener("submit", function(e){ e.preventDefault(); changePassword(); });
     byId("acLogout").addEventListener("click", function(){
@@ -693,10 +1134,13 @@
   }
 
   function renderWorkspace(u, row){
-    title.innerHTML = 'Organization workspace <span class="pill-green">VERIFIED</span>';
-    line.innerHTML = 'Signed in as <strong>' + esc(u.email || "?") + '</strong> · record <strong>' + esc(row.id) + '</strong>'
-      + (row.verified_at ? ' · verified ' + esc(fmtDate(row.verified_at)) : '')
-      + '. Every value below is read live from the database on this load; other organizations\' records stay invisible to you (and yours to them).';
+    setMixed(title, ["Organization workspace ", el("span", "pill-green", "VERIFIED")]);
+    setMixed(line, [
+      "Signed in as ", el("strong", null, u.email || "?"),
+      " · record ", el("strong", null, row.id),
+      row.verified_at ? (" · verified " + fmtDate(row.verified_at)) : "",
+      ". Every value below is read live from the database on this load; other organizations' records stay invisible to you (and yours to them)."
+    ]);
     var tabs = [
       ["tabOv", "panelOv", "Overview"],
       ["tabPf", "panelPf", "Profile"],
@@ -705,7 +1149,7 @@
       ["tabNt", "panelNt", "Notifications"],
       ["tabAc", "panelAc", "Account"]
     ];
-    body.innerHTML = tabsHtml(tabs, "organization workspace sections");
+    mountTabs(body, tabs, "organization workspace sections");
     wireTabs(tabs);
     renderOverview(); renderProfile(); renderPreview(); renderContacts(); renderNotifs(); renderAccount();
   }

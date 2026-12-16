@@ -11,7 +11,8 @@
   const MAX_PREVIEWS = 3;
   const MAX_SESSIONS = 20;
   const MAX_MESSAGES_PER_SESSION = 30;
-  const TTL_MS = 24 * 60 * 60 * 1000; // 24-hour sliding window TTL
+  const TTL_MS = 24 * 60 * 60 * 1000; // Fixed 24-hour window TTL matching server quota
+  const MAX_TRANSIT_AGE_MS = 5 * 60 * 1000; // Transit envelopes expire after 5 minutes
   const LEASE_DURATION_MS = 60 * 1000; // 60s max in-flight inference lease
 
   function getTabId(){
@@ -54,15 +55,17 @@
       localStorage.setItem(key, value);
       return true;
     } catch(err){
-      // Defensive LRU eviction if quota is exceeded
+      // Evict oldest sessions from incoming payload when QuotaExceededError occurs
       try {
-        var raw = localStorage.getItem(key);
-        if(raw){
-          var list = JSON.parse(raw);
-          if(Array.isArray(list) && list.length > 5){
-            list.splice(list.length - 5, 5); // Evict 5 oldest sessions
-            localStorage.setItem(key, JSON.stringify(list));
-            return true;
+        var list = JSON.parse(value);
+        if(Array.isArray(list) && list.length > 1){
+          while(list.length > 1){
+            var dropCount = Math.max(1, Math.min(5, list.length - 1));
+            list = list.slice(0, list.length - dropCount);
+            try {
+              localStorage.setItem(key, JSON.stringify(list));
+              return true;
+            } catch(_) {}
           }
         }
       } catch(_) {}
@@ -176,7 +179,13 @@
 
     getActiveSessionId: function(){
       try {
-        return localStorage.getItem(ACTIVE_SESSION_KEY) || sessionStorage.getItem(ACTIVE_SESSION_KEY) || null;
+        var storedId = localStorage.getItem(ACTIVE_SESSION_KEY) || sessionStorage.getItem(ACTIVE_SESSION_KEY) || null;
+        if(!storedId) return null;
+        var sessions = this.getSessions();
+        for(var i = 0; i < sessions.length; i++){
+          if(sessions[i].id === storedId) return storedId;
+        }
+        return null;
       } catch(_) {
         return null;
       }
@@ -267,54 +276,70 @@
 
     updateTurnAssistant: function(turnId, status, payload){
       if(!turnId) return null;
+      var self = this;
       var activeId = this.getActiveSessionId();
-      var session = activeId ? this.getSession(activeId) : null;
-      if(!session || !Array.isArray(session.messages)) return null;
+      var candidates = [];
+      if(activeId){
+        var activeSess = this.getSession(activeId);
+        if(activeSess) candidates.push(activeSess);
+      }
+      var all = this.getSessions();
+      for(var k = 0; k < all.length; k++){
+        if(!activeId || all[k].id !== activeId) candidates.push(all[k]);
+      }
 
-      for(var i = session.messages.length - 1; i >= 0; i--){
-        var m = session.messages[i];
-        if(m.turnId === turnId && m.role === "assistant"){
-          m.status = status; // "complete" or "failed"
-          if(payload){
-            if(payload.text != null) m.text = payload.text;
-            if(payload.links != null) m.links = payload.links;
-            if(payload.sourceLabel != null) m.sourceLabel = payload.sourceLabel;
-            if(payload.timestamp != null) m.timestamp = payload.timestamp;
-            if(payload.error != null) m.error = payload.error;
+      for(var c = 0; c < candidates.length; c++){
+        var session = candidates[c];
+        if(!session || !Array.isArray(session.messages)) continue;
+        for(var i = session.messages.length - 1; i >= 0; i--){
+          var m = session.messages[i];
+          if(m.turnId === turnId && m.role === "assistant"){
+            m.status = status; // "complete" or "failed"
+            if(payload){
+              if(payload.text != null) m.text = payload.text;
+              if(payload.links != null) m.links = payload.links;
+              if(payload.sourceLabel != null) m.sourceLabel = payload.sourceLabel;
+              if(payload.timestamp != null) m.timestamp = payload.timestamp;
+              if(payload.error != null) m.error = payload.error;
+            }
+            m.settledAt = Date.now();
+            self.saveSession(session);
+            return m;
           }
-          m.settledAt = Date.now();
-          this.saveSession(session);
-          return m;
         }
       }
       return null;
     },
 
     recoverOrphanTurns: function(){
-      var activeId = this.getActiveSessionId();
-      var session = activeId ? this.getSession(activeId) : null;
-      if(!session || !Array.isArray(session.messages)) return false;
+      var self = this;
+      var sessions = this.getSessions();
+      if(!sessions.length) return false;
 
       var currentTabId = getTabId();
       var now = Date.now();
-      var changed = false;
+      var anyChanged = false;
 
-      session.messages.forEach(function(m){
-        if(m.role === "assistant" && m.status === "pending"){
-          // Only recover if owned by this tab or lease has expired (>60s)
-          if(m.ownerTabId === currentTabId || (m.leaseExpiresAt && now > m.leaseExpiresAt)){
-            m.status = "failed";
-            m.text = m.text || "Inquiry interrupted before completion.";
-            m.error = { code: "INTERRUPTED", message: "Inquiry was interrupted by page navigation or connection loss.", retryable: true };
-            changed = true;
+      sessions.forEach(function(session){
+        if(!session || !Array.isArray(session.messages)) return;
+        var changed = false;
+        session.messages.forEach(function(m){
+          if(m.role === "assistant" && m.status === "pending"){
+            if(m.ownerTabId === currentTabId || (m.leaseExpiresAt && now > m.leaseExpiresAt)){
+              m.status = "failed";
+              m.text = m.text || "Inquiry interrupted before completion.";
+              m.error = { code: "INTERRUPTED", message: "Inquiry was interrupted by page navigation or connection loss.", retryable: true };
+              changed = true;
+            }
           }
+        });
+        if(changed){
+          self.saveSession(session);
+          anyChanged = true;
         }
       });
 
-      if(changed){
-        this.saveSession(session);
-      }
-      return changed;
+      return anyChanged;
     },
 
     /* ---------------------------------------------------------
@@ -323,22 +348,19 @@
 
     getGuestPromptCount: function(){
       try {
-        // 1. Authoritative localStorage state with timestamp verification
         var raw = localStorage.getItem(GUEST_STATE_KEY);
         if(raw){
           var parsed = JSON.parse(raw);
           if(parsed && typeof parsed.count === "number"){
             var ts = Number(parsed.ts) || 0;
-            if(Date.now() - ts < TTL_MS){
+            if(ts > 0 && Date.now() - ts < TTL_MS){
               return Math.max(0, parsed.count);
             } else {
-              // Sliding window elapsed (>24h): reset count
               this.setGuestPromptCount(0);
               return 0;
             }
           }
         }
-        // 2. Backward compatibility fallback
         var legacy = parseInt(localStorage.getItem(GUEST_COUNT_KEY) || sessionStorage.getItem(GUEST_COUNT_KEY) || "0", 10);
         return isNaN(legacy) || legacy < 0 ? 0 : legacy;
       } catch(_) {
@@ -350,18 +372,22 @@
       try {
         var c = parseInt(count, 10);
         c = isNaN(c) || c < 0 ? 0 : c;
-        var targetTs = Date.now();
-        if(c > 0){
-          try {
-            var raw = localStorage.getItem(GUEST_STATE_KEY);
-            if(raw){
-              var parsed = JSON.parse(raw);
-              if(parsed && typeof parsed.count === "number" && parsed.count > 0 && typeof parsed.ts === "number" && (Date.now() - parsed.ts < TTL_MS)){
-                targetTs = parsed.ts; // Preserve original sliding window start timestamp
-              }
-            }
-          } catch(_) {}
+        if(c === 0){
+          try{ localStorage.removeItem(GUEST_STATE_KEY); }catch(_){}
+          try{ localStorage.removeItem(GUEST_COUNT_KEY); }catch(_){}
+          try{ sessionStorage.removeItem(GUEST_COUNT_KEY); }catch(_){}
+          return 0;
         }
+        var targetTs = Date.now();
+        try {
+          var raw = localStorage.getItem(GUEST_STATE_KEY);
+          if(raw){
+            var parsed = JSON.parse(raw);
+            if(parsed && typeof parsed.count === "number" && parsed.count > 0 && typeof parsed.ts === "number" && (Date.now() - parsed.ts < TTL_MS)){
+              targetTs = parsed.ts; // Preserve fixed 24h window start timestamp
+            }
+          }
+        } catch(_) {}
         var payload = { count: c, ts: targetTs };
         localStorage.setItem(GUEST_STATE_KEY, JSON.stringify(payload));
         localStorage.setItem(GUEST_COUNT_KEY, String(c));
@@ -370,6 +396,20 @@
       } catch(_) {
         return count || 0;
       }
+    },
+
+    syncGuestQuota: function(serverResponse){
+      if(!serverResponse || typeof serverResponse !== "object") return this.getGuestPromptCount();
+      if(typeof serverResponse.guestAttempts === "number"){
+        return this.setGuestPromptCount(serverResponse.guestAttempts);
+      }
+      if((serverResponse.code === "free_limit_reached" || serverResponse.code === "quota_exhausted") && typeof serverResponse.attempts === "number"){
+        return this.setGuestPromptCount(serverResponse.attempts);
+      }
+      if(typeof serverResponse.attempts === "number"){
+        return this.setGuestPromptCount(serverResponse.attempts);
+      }
+      return this.getGuestPromptCount();
     },
 
     incrementGuestPromptCount: function(){
@@ -423,14 +463,25 @@
         sessionStorage.removeItem(STORAGE_KEY);
         const parsed = JSON.parse(raw);
         if (!Array.isArray(parsed)) return null;
+        const now = Date.now();
         return parsed.filter(function(m){
-          return m && typeof m.text === "string" && (m.role === "ai" || m.role === "user");
+          if (!m || typeof m.text !== "string" || (m.role !== "ai" && m.role !== "user")) return false;
+          if (typeof m.ts === "number" && (now - m.ts) > MAX_TRANSIT_AGE_MS) return false;
+          return true;
         });
       } catch(_) {
         return null;
       }
     }
   };
+
+  try {
+    document.addEventListener("ra:auth-change", function(ev){
+      if (ev && ev.detail && ev.detail.signedOut) {
+        ChatState.setActiveSessionId(null);
+      }
+    });
+  } catch(_) {}
 
   window.RA_CHAT_STATE = ChatState;
 })();

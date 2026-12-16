@@ -639,20 +639,80 @@
     return document.getElementById("emergencyModal");
   }
 
-  window.raOpenEmergencyModal = function() {
+  var emergencyPrevFocus = null;
+  var emergencyFocusTimers = [];
+
+  function clearEmergencyFocusTimers() {
+    while (emergencyFocusTimers.length) {
+      clearTimeout(emergencyFocusTimers.pop());
+    }
+  }
+
+  function getEmergencyFocusable(modal) {
+    if (!modal) return [];
+    var candidates = modal.querySelectorAll(
+      'a[href], button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    return Array.prototype.filter.call(candidates, function(el) {
+      return !el.hasAttribute("hidden") && el.getClientRects().length > 0;
+    });
+  }
+
+  function setEmergencyBackgroundInert(isInert) {
+    var mainEl = document.getElementById("main");
+    var topEl = document.getElementById("top");
+    var footerEl = document.querySelector("footer.footer");
+    [mainEl, topEl, footerEl].forEach(function(el) {
+      if (!el) return;
+      if (isInert) el.setAttribute("inert", "");
+      else el.removeAttribute("inert");
+    });
+  }
+
+  window.raOpenEmergencyModal = function(triggerEl) {
     var modal = getEmergencyModal();
     if (!modal) return;
+    if (!modal.classList.contains("is-open")) {
+      emergencyPrevFocus = (triggerEl && typeof triggerEl.focus === "function")
+        ? triggerEl
+        : (document.activeElement && typeof document.activeElement.focus === "function" ? document.activeElement : null);
+    }
     modal.classList.add("is-open");
     modal.setAttribute("aria-hidden", "false");
     document.body.style.overflow = "hidden";
+    setEmergencyBackgroundInert(true);
+    clearEmergencyFocusTimers();
+
+    var focusInitialTarget = function() {
+      if (!modal.classList.contains("is-open") || modal.contains(document.activeElement)) return;
+      var closeBtn = document.getElementById("emergencyModalClose");
+      var focusables = getEmergencyFocusable(modal);
+      var target = (closeBtn && !closeBtn.disabled) ? closeBtn : focusables[0];
+      if (target && typeof target.focus === "function") {
+        try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); }
+      }
+    };
+    focusInitialTarget();
+    modal.addEventListener("transitionrun", focusInitialTarget, { once: true });
+    modal.addEventListener("transitionend", focusInitialTarget, { once: true });
+    emergencyFocusTimers.push(setTimeout(focusInitialTarget, 60));
+    emergencyFocusTimers.push(setTimeout(focusInitialTarget, 220));
   };
 
   window.raCloseEmergencyModal = function() {
     var modal = getEmergencyModal();
-    if (!modal) return;
+    clearEmergencyFocusTimers();
+    if (!modal || !modal.classList.contains("is-open")) return;
     modal.classList.remove("is-open");
     modal.setAttribute("aria-hidden", "true");
     document.body.style.overflow = "";
+    setEmergencyBackgroundInert(false);
+
+    var toRestore = emergencyPrevFocus;
+    emergencyPrevFocus = null;
+    if (toRestore && document.body.contains(toRestore) && typeof toRestore.focus === "function") {
+      try { toRestore.focus({ preventScroll: true }); } catch (_) { toRestore.focus(); }
+    }
   };
 
   document.addEventListener("click", function(e) {
@@ -664,12 +724,49 @@
     }
   });
 
-  // Wire all Urgent Help buttons on index.html to open modal
-  document.addEventListener("click", function(e) {
-    var btn = e.target && (e.target.closest('a[href*="#emergencyConsole"], .btn-urgent'));
-    if (btn && btn.id !== "triageBtn") {
+  document.addEventListener("keydown", function(e) {
+    var modal = getEmergencyModal();
+    if (!modal || !modal.classList.contains("is-open")) return;
+    if (e.key === "Escape") {
       e.preventDefault();
-      window.raOpenEmergencyModal();
+      window.raCloseEmergencyModal();
+      return;
+    }
+    if (e.key === "Tab") {
+      var focusables = getEmergencyFocusable(modal);
+      if (!focusables.length) {
+        e.preventDefault();
+        return;
+      }
+      var firstEl = focusables[0];
+      var lastEl = focusables[focusables.length - 1];
+      if (!modal.contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? lastEl : firstEl).focus();
+        return;
+      }
+      if (e.shiftKey) {
+        if (document.activeElement === firstEl) {
+          e.preventDefault();
+          lastEl.focus();
+        }
+      } else {
+        if (document.activeElement === lastEl) {
+          e.preventDefault();
+          firstEl.focus();
+        }
+      }
+    }
+  });
+
+  // Wire Urgent Help triggers on index.html without blocking tel:/mailto: or in-modal links
+  document.addEventListener("click", function(e) {
+    if (!e.target) return;
+    if (e.target.closest('a[href^="tel:"], a[href^="mailto:"]')) return;
+    var btn = e.target.closest('a[href*="#emergencyConsole"], .btn-urgent');
+    if (btn && btn.id !== "triageBtn" && !btn.closest("#emergencyModal")) {
+      e.preventDefault();
+      window.raOpenEmergencyModal(btn);
     }
   });
 

@@ -1,5 +1,35 @@
 # RightAware DATABASE.md — Supabase schema & swap-in guide
 
+## Forward-Only Migration Policy (`supabase/migrations/`)
+Production database changes MUST be authored exclusively as idempotent,
+forward-only migrations in `supabase/migrations/`:
+
+1. `supabase/migrations/20261105_multilingual_voice_schema.sql` — multilingual
+   rights guides, translations, TTS audio cache, warmup leases, and AI chat logs.
+2. `supabase/migrations/20261216_security_and_rls_hardening.sql` — live
+   production RLS hardening, `lease_token` fencing on `tts_audio_cache`, warmup
+   lease auto-recovery, trigger deduplication, confirmed-email org bindings,
+   backward-compatible storage path validation, `guest_ai_quotas`, bucket
+   MIME/size limits, and function `search_path` / `EXECUTE` lockdown.
+
+> **Edge Function Deploy Note (`send-contact-email`):** Because
+> `notify_contact_email_via_resend()` invokes `send-contact-email` via
+> `net.http_post` with an `x-webhook-secret` header (read from Vault
+> `contact_webhook_secret`) and **no** `Authorization: Bearer` header, deploy it
+> with `--no-verify-jwt`:
+> `supabase functions deploy send-contact-email --no-verify-jwt`
+> after setting `CONTACT_WEBHOOK_SECRET` in Edge Function secrets and storing
+> the same value as `contact_webhook_secret` in Supabase Vault.
+
+> **Retired historical scripts (`supabase/archive/`):** Legacy loose `.sql`
+> add-ons (`applications-access.sql`, `hardening-2026-10-07.sql`,
+> `backfill-stranded-applications.sql`, `auth-triggers-and-normalization.sql`,
+> `guest-ai-quotas.sql`) were moved into `supabase/archive/` with execution
+> guards prepended. Never re-run archived scripts against production; doing so
+> can re-open revoked `EXECUTE` grants, drop tightened RLS checks, or assume
+> columns/tables (`organizations.user_id`, `organization_members`) that do not
+> exist in the live schema.
+
 ## Schema
 `supabase/schema.sql` creates **19 tables** (all RLS-enabled — the same 19
 tables are re-issued in `supabase/supabase-final.sql`, the file the live

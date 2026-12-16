@@ -113,6 +113,10 @@
     mode(){ return (window.RA_FEATURES && RA_FEATURES.aiConnected && RA_CONFIG.AI_ENDPOINT && Date.now() >= (this._downUntil || 0)) ? "server" : "demo-kb"; },
     async ask(message, opts){
       opts = opts || {};
+      const turnstileErrored = Boolean(
+        opts.turnstileErrored ||
+        (window.RA_TURNSTILE && window.RA_TURNSTILE.errored)
+      );
       const m = (message||"").trim();
       if(!m) return { text:"Please describe your issue in a few words.", links:[], disclaimer:DISCLAIMER };
       if(this.mode()==="server"){
@@ -192,7 +196,7 @@
           try{ data = await res.json(); }catch(_){ data = null; }
 
           // Sync guest attempts if server answered with guest metadata
-          if(data && data.isGuest && data.guestAttempts != null && window.RA_CHAT_STATE){
+          if(data && data.isGuest && typeof data.guestAttempts === "number" && window.RA_CHAT_STATE){
             window.RA_CHAT_STATE.setGuestPromptCount(data.guestAttempts);
           }
 
@@ -213,13 +217,14 @@
 
           /* 403 free_limit_reached: guest quota exhausted */
           if(data && (data.code === "free_limit_reached" || data.code === "quota_exhausted")){
+            const att = typeof data.attempts === "number" ? data.attempts : 3;
             if(window.RA_CHAT_STATE){
-              window.RA_CHAT_STATE.setGuestPromptCount(data.attempts || 3);
+              window.RA_CHAT_STATE.setGuestPromptCount(att);
             }
             return {
               limitReached: true,
               code: "free_limit_reached",
-              attempts: data.attempts || 3,
+              attempts: att,
               max: data.max || 3,
               text: data.text || data.error || "Free preview limit reached (3/3). Sign in with a free account to continue asking unlimited questions.",
               links: data.links || [{t:"Sign In & Continue", u:"login.html?next=ai.html"}, {t:"Create Free Account", u:"signup.html"}],

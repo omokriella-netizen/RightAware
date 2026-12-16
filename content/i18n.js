@@ -725,7 +725,7 @@ window.RA_I18N = {
   },
   "home.nav": {
     "en": "Home",
-    "pcm": "Home",
+    "pcm": "Main Page",
     "yo": "Ilé",
     "ig": "Ụlọ",
     "ha": "Gida"
@@ -1096,7 +1096,7 @@ window.RA_I18N = {
   },
   "ui.aboutus": {
     "en": "About Us",
-    "pcm": "About Us",
+    "pcm": "Who We Be",
     "yo": "Nípa Wa",
     "ig": "Gbasara Anyị",
     "ha": "Game da Mu"
@@ -2633,6 +2633,279 @@ window.RA_I18N = {
     "yo": "Ọ̀gá ilé-iṣẹ́ mi kọ̀ láti san owó oṣù mi.",
     "ig": "Onye isi ọrụ m ajụla ịkwụ m ụgwọ ọnwa m.",
     "ha": "Maigidana a wurin aiki ya ƙi biyana albashina."
+  },
+  "nav.about": {
+    "en": "About",
+    "pcm": "Who We Be",
+    "yo": "Nípa Wa",
+    "ig": "Gbasara Anyị",
+    "ha": "Game da Mu"
+  },
+  "nav.more": {
+    "en": "More",
+    "pcm": "More Things",
+    "yo": "Síwájú",
+    "ig": "Ọzọ",
+    "ha": "Ƙari"
+  },
+  "nav.logout": {
+    "en": "Log Out",
+    "pcm": "Comot Account",
+    "yo": "Jáde",
+    "ig": "Pụọ",
+    "ha": "Fita"
+  },
+  "nav.myaccount": {
+    "en": "My Account",
+    "pcm": "My Account",
+    "yo": "Àkọọ́lẹ̀ Mi",
+    "ig": "Akaụntụ M",
+    "ha": "Asusu Na"
+  },
+  "nav.myaccount.ws": {
+    "en": "My Account & Workspace",
+    "pcm": "My Account & Work Area",
+    "yo": "Àkọọ́lẹ̀ Mi & Ibi Iṣẹ́",
+    "ig": "Akaụntụ M & Ebe Ọrụ",
+    "ha": "Asusu Na & Wurin Aiki"
+  },
+  "nav.login.register": {
+    "en": "Log In / Register",
+    "pcm": "Enter / Open Account",
+    "yo": "Wọlé / Forúkọ Sílẹ̀",
+    "ig": "Banye / Debanye Aha",
+    "ha": "Shiga / Yi Rajista"
+  },
+  "nav.section.core": {
+    "en": "Core Civic Library",
+    "pcm": "Main Rights Library",
+    "yo": "Ilé-Ìkàwé Àwọn Ẹ̀tọ́",
+    "ig": "Ọbá Akwụkwọ Ikike",
+    "ha": "Babban Rumbun Hakkoki"
+  },
+  "nav.section.tools": {
+    "en": "Emergency & AI Tools",
+    "pcm": "Quick Help & AI Tools",
+    "yo": "Àwọn Irinṣẹ́ Pàjáwìrì & AI",
+    "ig": "Ngwa Mberede & AI",
+    "ha": "Kayan Gaggawa & AI"
+  },
+  "nav.section.about": {
+    "en": "About & Civic Desk",
+    "pcm": "About Us & Help Desk",
+    "yo": "Nípa Wa & Tábìlì Ìrànwọ́",
+    "ig": "Gbasara Anyị & Tebụl Enyemaka",
+    "ha": "Game da Mu & Teburin Taimako"
+  },
+  "nav.section.account": {
+    "en": "Account & Workspace",
+    "pcm": "Your Account & Work Area",
+    "yo": "Àkọọ́lẹ̀ & Ibi Iṣẹ́",
+    "ig": "Akaụntụ & Ebe Ọrụ",
+    "ha": "Asusu & Wurin Aiki"
+  },
+  "nav.organizations": {
+    "en": "Organizations",
+    "pcm": "Help Organisations",
+    "yo": "Àwọn Àjọ",
+    "ig": "Òtù Dị Iche Iche",
+    "ha": "Ƙungiyoyi"
+  },
+  "nav.policebail": {
+    "en": "Police & Bail",
+    "pcm": "Police & Free Bail",
+    "yo": "Ọlọ́pàá & Ìdásílẹ̀",
+    "ig": "Ndị Uwe Ojii & Mgbapụta",
+    "ha": "Ƴan Sanda & Beli"
+  },
+  "nav.printables": {
+    "en": "Printable Checklists",
+    "pcm": "Print Checklists",
+    "yo": "Àwọn Ìwé Àyẹ̀wò Tí A Lè Tẹ̀",
+    "ig": "Ndepụta Nyocha A Ga-ebipụta",
+    "ha": "Jerin Dubawa Na Bugawa"
+  },
+  "nav.printshort": {
+    "en": "Print Checklists",
+    "pcm": "Print Guides",
+    "yo": "Tẹ Ìwé Àyẹ̀wò",
+    "ig": "Bipụta Ndepụta",
+    "ha": "Buga Jerin Dubawa"
+  },
+  "nav.videos": {
+    "en": "Civic Video Guides",
+    "pcm": "Video Guides",
+    "yo": "Àwọn Fídíò Ìtọ́sọ́nà",
+    "ig": "Vidio Ntuziaka",
+    "ha": "Bidiyon Jagora"
+  },
+  "nav.partners": {
+    "en": "Strategic Partners",
+    "pcm": "Our Partners",
+    "yo": "Àwọn Alábàáṣepọ̀ Wa",
+    "ig": "Ndị Mmekọ Anyị",
+    "ha": "Abokan Hulɗa"
+  },
+  "nav.urgent.card.title": {
+    "en": "Urgent Help & Emergency Triage",
+    "pcm": "Quick Help & Emergency Guide",
+    "yo": "Ìrànwọ́ Kíákíá & Ìtọ́sọ́nà Pàjáwìrì",
+    "ig": "Enyemaka Mberede & Nduzi",
+    "ha": "Taimakon Gaggawa & Jagora"
+  },
+  "nav.urgent.card.desc": {
+    "en": "Police stop, unlawful arrest, or immediate danger",
+    "pcm": "Police stop, unlawful arrest, or quick danger",
+    "yo": "Ìdádúró ọlọ́pàá, àtìmọ́lé láìtọ́, tàbí ewu lẹ́sẹ̀kẹsẹ̀",
+    "ig": "Nkwụsị ndị uwe ojii, njide na-ezighi ezi, ma ọ bụ ihe egwu",
+    "ha": "Tsayar da ƴan sanda, kama ba bisa ka'ida ba, ko haɗari"
+  },
+  "nav.hsearch": {
+    "en": "Search rights, laws…",
+    "pcm": "Find rights, laws…",
+    "yo": "Wá àwọn ẹ̀tọ́, òfin…",
+    "ig": "Chọọ ikike, iwu…",
+    "ha": "Bincika hakkoki, dokoki…"
+  },
+  "nav.msearch2": {
+    "en": "Search rights, laws, topics…",
+    "pcm": "Find rights, laws, topics…",
+    "yo": "Wá àwọn ẹ̀tọ́, òfin, kókó…",
+    "ig": "Chọọ ikike, iwu, isiokwu…",
+    "ha": "Bincika hakkoki, dokoki, batutuwa…"
+  },
+  "nav.admin": {
+    "en": "Admin Dashboard",
+    "pcm": "Admin Control",
+    "yo": "Pátákó Alákòóso",
+    "ig": "Dashboard Nchịkwa",
+    "ha": "Allon Gudanarwa"
+  },
+  "nav.pro.ws": {
+    "en": "Professional Workspace",
+    "pcm": "Lawyer Work Area",
+    "yo": "Ibi Iṣẹ́ Onímọ̀ Òfin",
+    "ig": "Ebe Ọrụ Ọkachamara",
+    "ha": "Wurin Aikin Lauya"
+  },
+  "nav.org.desk": {
+    "en": "Organization Desk",
+    "pcm": "Organisation Desk",
+    "yo": "Tábìlì Àjọ",
+    "ig": "Tebụl Òtù",
+    "ha": "Teburin Ƙungiya"
+  },
+  "nav.drawer.desc.home": {
+    "en": "Main civic overview & quick tools",
+    "pcm": "Main page & quick rights tools",
+    "yo": "Àkópọ̀ àwọn ẹ̀tọ́ & àwọn irinṣẹ́ kíákíá",
+    "ig": "Nchịkọta ikike & ngwa ngwa ọrụ",
+    "ha": "Babban bayani & kayan aiki na gaggawa"
+  },
+  "nav.drawer.desc.rights": {
+    "en": "28 plain-language Nigerian rights guides",
+    "pcm": "28 simple guides about your Nigeria rights",
+    "yo": "Àwọn ìtọ́sọ́nà ẹ̀tọ́ Nàìjíríà 28 tí ó rọrùn",
+    "ig": "Ntuziaka ikike Naịjirịa 28 n'asụsụ dị mfe",
+    "ha": "Jagororin hakkokin Najeriya 28 cikin sauƙi"
+  },
+  "nav.drawer.desc.laws": {
+    "en": "Searchable Nigerian legal acts & statutes",
+    "pcm": "Search Nigeria law books & statutes",
+    "yo": "Àwọn òfin àti ìlànà Nàìjíríà tí a lè ṣàwárí",
+    "ig": "Akwụkwọ iwu Naịjirịa a pụrụ ịchọ",
+    "ha": "Dokokin Najeriya masu sauƙin bincike"
+  },
+  "nav.drawer.desc.orgs": {
+    "en": "Public complaint commissions & 37 desks",
+    "pcm": "Report commissions & 37 help offices",
+    "yo": "Àwọn ìgbìmọ̀ ẹ̀sùn gbogbogbòò & tábìlì 37",
+    "ig": "Kọmishọna mkpesa ọha & tebụl 37",
+    "ha": "Hukumomin ƙorafi & teburori 37"
+  },
+  "nav.drawer.desc.lawyers": {
+    "en": "Verified lawyers & legal aid clinics",
+    "pcm": "Confirmed lawyers & free legal aid",
+    "yo": "Àwọn agbẹjọ́rò tí a fọwọ́sí & ìrànwọ́ òfin",
+    "ig": "Ndị ọka iwu a nwapụtara & enyemaka iwu",
+    "ha": "Ingantattun lauyoyi & cibiyoyin taimakon doka"
+  },
+  "nav.drawer.desc.resources": {
+    "en": "Guides, toolkits & civic downloads",
+    "pcm": "Guides, toolkits & free downloads",
+    "yo": "Àwọn ìtọ́sọ́nà, irinṣẹ́ & ìwé ìgbàsílẹ̀",
+    "ig": "Ntuziaka, ngwa ọrụ & nbudata",
+    "ha": "Jagorori, kayan aiki & fayilolin saukewa"
+  },
+  "nav.drawer.desc.ai": {
+    "en": "Interactive Nigerian civic & legal assistant",
+    "pcm": "Chat with Nigeria legal & civic helper",
+    "yo": "Olùrànlọ́wọ́ òfin àti ẹ̀tọ́ Nàìjíríà",
+    "ig": "Onye enyemaka iwu na ikike Naịjirịa",
+    "ha": "Mataimakin dokokin Najeriya na zamani"
+  },
+  "nav.drawer.desc.police": {
+    "en": "Critical safeguards during stops & arrest",
+    "pcm": "Important steps when police stop or arrest you",
+    "yo": "Àwọn àbò pàtàkì nígbà ìdádúró àti àtìmọ́lé",
+    "ig": "Nchebe dị mkpa n'oge nkwụsị na njide",
+    "ha": "Mahimman kariya lokacin tsayawa da kama"
+  },
+  "nav.drawer.desc.print": {
+    "en": "Pocket emergency guides & handbooks",
+    "pcm": "Small pocket guides for emergency",
+    "yo": "Àwọn ìwé kékeré fún ìgbà pàjáwìrì",
+    "ig": "Akwụkwọ ntuziaka mberede nke akpa",
+    "ha": "Ƙananan jagororin gaggawa na aljihu"
+  },
+  "nav.drawer.desc.videos": {
+    "en": "Visual legal walkthroughs & explainers",
+    "pcm": "Short videos wey explain your rights",
+    "yo": "Àwọn fídíò àlàyé òfin tó rọrùn",
+    "ig": "Vidio nkọwa iwu dị mkpirikpi",
+    "ha": "Gajerun bidiyoyin bayanin dokoki"
+  },
+  "nav.drawer.desc.about": {
+    "en": "Our civic mission & legal disclaimer",
+    "pcm": "Why we dey here & legal note",
+    "yo": "Èrò iṣẹ́ wa & ìkìlọ̀ òfin",
+    "ig": "Ebumnuche anyị & nkwupụta iwu",
+    "ha": "Manufarmu & bayanin ƙa'ida"
+  },
+  "nav.drawer.desc.partners": {
+    "en": "Verified institutional & rights partners",
+    "pcm": "Confirmed rights groups wey work with us",
+    "yo": "Àwọn alábàáṣepọ̀ ẹ̀tọ́ tí a fọwọ́sí",
+    "ig": "Ndị mmekọ ikike a nwapụtara",
+    "ha": "Ingantattun abokan hulɗar haƙƙoƙi"
+  },
+  "nav.drawer.desc.contact": {
+    "en": "Direct inquiries, corrections & feedback",
+    "pcm": "Send message, corrections & feedback",
+    "yo": "Ìbéèrè tààrà, àtúnṣe & èsì",
+    "ig": "Ajụjụ ozugbo, mmezi & nzaghachi",
+    "ha": "Tambayoyi, gyare-gyare & ra'ayoyi"
+  },
+  "nav.tab.account": {
+    "en": "Account",
+    "pcm": "Account",
+    "yo": "Àkọọ́lẹ̀",
+    "ig": "Akaụntụ",
+    "ha": "Asusu"
+  },
+  "nav.tab.workspace": {
+    "en": "Workspace",
+    "pcm": "Work Area",
+    "yo": "Ibi Iṣẹ́",
+    "ig": "Ebe Ọrụ",
+    "ha": "Wurin Aiki"
+  },
+  "nav.tab.desk": {
+    "en": "Desk",
+    "pcm": "Desk",
+    "yo": "Tábìlì",
+    "ig": "Tebụl",
+    "ha": "Teburi"
   }
 }
 };

@@ -264,27 +264,32 @@
   }
 
   function deliver(payload){
-    function withClient(cb){
-      if(window.RA_SUPA && RA_SUPA.ready && RA_SUPA.client){ cb(RA_SUPA.client); return; }
-      var done = false;
-      function once(){ if(done) return; done = true;
-        if(window.RA_SUPA && RA_SUPA.client) cb(RA_SUPA.client); else cb(null); }
-      document.addEventListener("ra:backend-ready", once, { once:true });
-      setTimeout(once, 6000); // connector still unavailable → queue for later
-    }
-    withClient(function(client){
-      if(!client){ couldNotSend(payload, "the RightAware service is not responding"); return; }
-      client.from("contact_messages").insert(payload).then(function(r){
-        if(r && !r.error){ ok("Message sent to RightAware. We'll only use your email to reply."); }
-        else { couldNotSend(payload, (r && r.error && r.error.message) || "delivery failed"); }
-      }).catch(function(){
-        couldNotSend(payload, "network problem");
+    return new Promise(function(resolve){
+      function withClient(cb){
+        if(window.RA_SUPA && RA_SUPA.ready && RA_SUPA.client){ cb(RA_SUPA.client); return; }
+        var done = false;
+        function once(){ if(done) return; done = true;
+          if(window.RA_SUPA && RA_SUPA.client) cb(RA_SUPA.client); else cb(null); }
+        document.addEventListener("ra:backend-ready", once, { once:true });
+        setTimeout(once, 6000); // connector still unavailable → queue for later
+      }
+      withClient(function(client){
+        if(!client){ couldNotSend(payload, "the RightAware service is not responding"); resolve(false); return; }
+        Promise.resolve(client.from("contact_messages").insert(payload)).then(function(r){
+          if(r && !r.error){ ok("Message sent to RightAware. We'll only use your email to reply."); resolve(true); }
+          else { couldNotSend(payload, (r && r.error && r.error.message) || "delivery failed"); resolve(false); }
+        }).catch(function(){
+          couldNotSend(payload, "network problem");
+          resolve(false);
+        });
       });
     });
   }
 
-  form.addEventListener("submit", function(e){
+  var isSending = false;
+  form.addEventListener("submit", async function(e){
     e.preventDefault();
+    if(isSending) return;
     out.style.color = "";
     var name = document.getElementById("cName").value.trim(),
         email = document.getElementById("cEmail").value.trim(),
@@ -302,14 +307,31 @@
     if(Date.now() - loadedAt < 3000){ fail("Submission was too rapid. Please take a moment to review your message and send again."); return; }
     if(!throttleOK()){ fail("You've sent several messages in the last few minutes. Please wait a little before sending another."); return; }
 
-    var payload = { name:name, email:email, topic:topic, message:msg };
+    var payload = { name:name, email:email, topic:topic, message:msg, status:"new" };
 
     var btn = form.querySelector("button[type=submit]");
-    btn.disabled = true; out.style.color = "";
+    var origLabel = btn ? btn.textContent : "";
+    isSending = true;
+    if(btn){
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      btn.textContent = "Sending…";
+    }
+    out.style.color = "";
     out.textContent = "Sending…";
-    deliver(payload);
-    setTimeout(function(){ btn.disabled = false; }, 8000);
-    form.reset();
+    try{
+      var sentOk = await deliver(payload);
+      if(sentOk) form.reset();
+    }catch(_){
+      couldNotSend(payload, "network problem");
+    }finally{
+      isSending = false;
+      if(btn){
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+        btn.textContent = origLabel;
+      }
+    }
   });
 })();
 </script>

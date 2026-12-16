@@ -32,7 +32,7 @@
     .guide-meta{display:flex;gap:.6rem;flex-wrap:wrap;margin:1rem 0}
     .guide-meta span{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);padding:.3rem .8rem;border-radius:999px;font-size:.8rem}
     .guide-grid{display:grid;grid-template-columns:250px 1fr;gap:2rem;align-items:start;padding-bottom:3rem}
-    .toc{position:sticky;top:90px;background:#fff;border:1px solid var(--border);border-radius:12px;padding:1rem}
+    .toc{position:sticky;top:calc(var(--ra-header-h, 60px) + 56px);background:#fff;border:1px solid var(--border);border-radius:12px;padding:1rem}
     .toc strong{display:block;margin-bottom:.6rem;font-size:.85rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
     .toc a{display:block;padding:.4rem 0;color:var(--navy);text-decoration:none;font-size:.9rem;font-weight:600}
     .toc a:hover{color:var(--green)}
@@ -362,10 +362,20 @@
   <div class="footer-bottom container"><small>© <span data-year>2026</span> RightAware <span class="ra-flag-wrapper"><svg class="ra-flag-ng" width="16" height="11" viewBox="0 0 24 16" aria-label="Nigeria" role="img"><rect width="8" height="16" fill="#008753"/><rect x="8" width="8" height="16" fill="#FFFFFF"/><rect x="16" width="8" height="16" fill="#008753"/></svg></span> • Open-access civic awareness for all Nigerians</small></div>
 </footer>
 
+  <script src="../js/config.js"></script>
+  <script src="../js/auth.js?v=db7"></script>
+  <script src="../js/db.js?v=db7"></script>
+  <script src="../content/rights.js"></script>
+  <script src="../content/laws.js"></script>
+  <script src="../app.js"></script>
   <script>
-    const menuBtn=document.getElementById('menuBtn'),mobileNav=document.getElementById('mobileNav');
-    menuBtn.addEventListener('click',()=>mobileNav.classList.toggle('open'));
-    document.querySelectorAll('.faq button').forEach(b=>b.addEventListener('click',()=>b.parentElement.classList.toggle('open')));
+    document.querySelectorAll('.faq button').forEach(function(b){
+      b.setAttribute('aria-expanded', b.parentElement.classList.contains('open') ? 'true' : 'false');
+      b.addEventListener('click', function(){
+        var isOpen = b.parentElement.classList.toggle('open');
+        b.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      });
+    });
   </script>
 </body>
 </html>

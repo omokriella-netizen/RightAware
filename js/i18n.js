@@ -1,15 +1,14 @@
-/* RightAware i18n engine — English ⇄ Nigerian Pidgin (structure ready for more languages).
-   Text-match approach: no HTML edits required. The engine walks text nodes and
-   input placeholders, matches them against the exact English source strings in
-   content/i18n.js, and swaps in the selected language. Originals are remembered so
-   switching back always restores English. A MutationObserver re-applies after
-   dynamic content (cards, results) renders. UI only — legal/source wording is never
-   translated by this engine (dictionary authors must keep statutory text in `en`). */
+/* RightAware i18n engine — English ⇄ Nigerian Pidgin / Yoruba / Igbo / Hausa.
+   Text-match approach: walks text nodes and input placeholders, matches them against
+   content/i18n.js source strings, and remembers originals so switching back restores
+   English. Application mutations (__raApplied mismatch) are respected cleanly and
+   obs.takeRecords() prevents MutationObserver self-feedback loops. */
 (function(){
   "use strict";
   var STORE_KEY = "ra_lang";
   var lang = "en";
-  var dict = null, bySource = null, applying = false, pending = null;
+  var dict = null, bySource = null, applying = false, pending = null, obs = null;
+  var pendingNodes = new Set();
 
   function normalize(s){
     return String(s == null ? "" : s)
@@ -20,82 +19,164 @@
   function currentLang(){
     try{
       var saved = localStorage.getItem(STORE_KEY);
-      if(saved && (window.RA_I18N.meta.languages||[]).some(function(l){ return l.id === saved; })) return saved;
+      if(saved && window.RA_I18N && window.RA_I18N.meta && (window.RA_I18N.meta.languages||[]).some(function(l){ return l.id === saved; })) return saved;
     }catch(_){}
-    return (window.RA_I18N && RA_I18N.meta.defaultLang) || "en";
+    return (window.RA_I18N && RA_I18N.meta && RA_I18N.meta.defaultLang) || "en";
   }
   function buildIndex(){
-    dict = (window.RA_I18N && RA_I18N.strings) || {};
-    bySource = {};
+    dict = (window.RA_I18N && window.RA_I18N.strings) || {};
+    bySource = Object.create(null);
     Object.keys(dict).forEach(function(id){
       var e = dict[id];
       if(e && e.en) bySource[normalize(e.en)] = id;
     });
   }
   function t(id){
-    var e = dict && dict[id];
+    var e = dict && Object.prototype.hasOwnProperty.call(dict, id) ? dict[id] : null;
     if(!e) return null;
     var v = e[lang];
     if(v == null || v === "") v = e.en;
     return v;
   }
+  function shouldIgnoreElement(el){
+    if(!el || el.nodeType !== 1) return false;
+    if(el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.tagName === "NOSCRIPT") return true;
+    if(el.hasAttribute && (el.hasAttribute("data-i18n-ignore") || el.getAttribute("data-i18n-ignore") === "true")) return true;
+    if(el.classList && (el.classList.contains("ra-lang") || el.classList.contains("ra-msg-footer"))) return true;
+    return false;
+  }
+  function isInsideIgnored(node){
+    var cur = node && node.nodeType === 3 ? node.parentNode : node;
+    while(cur && cur !== document.body && cur.nodeType === 1){
+      if(shouldIgnoreElement(cur)) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
   function translateTextNode(node){
-    if(!node.__raEn) node.__raEn = node.nodeValue;
+    if(node.__raEn == null){
+      node.__raEn = node.nodeValue;
+    } else if(node.__raApplied != null && node.nodeValue !== node.__raApplied && node.nodeValue !== node.__raEn){
+      // Application code deliberately changed this text node — treat new value as authoritative source
+      node.__raEn = node.nodeValue;
+      node.__raApplied = null;
+    }
     var src = normalize(node.__raEn);
     if(!src) return;
-    var id = bySource[src];
-    if(!id){ return; }
+    var id = bySource && bySource[src];
+    if(!id){
+      if(lang === "en" && node.__raApplied != null && node.nodeValue === node.__raApplied){
+        node.nodeValue = node.__raEn;
+        node.__raApplied = null;
+      }
+      return;
+    }
+    if(lang === "en"){
+      if(node.__raApplied != null && node.nodeValue === node.__raApplied && node.nodeValue !== node.__raEn){
+        node.nodeValue = node.__raEn;
+      }
+      node.__raApplied = null;
+      return;
+    }
     var next = t(id);
     if(next){
       var leading = /^\s+/.test(node.__raEn) ? " " : "";
       var trailing = /\s+$/.test(node.__raEn) ? " " : "";
       var finalVal = leading + next.trim() + trailing;
       if(node.nodeValue !== finalVal) node.nodeValue = finalVal;
+      node.__raApplied = finalVal;
     }
-    else if(lang === "en" && node.nodeValue !== node.__raEn) node.nodeValue = node.__raEn;
   }
   function translatePlaceholder(el){
-    if(el.__raPh == null) el.__raPh = el.getAttribute("placeholder") || "";
+    var curPh = el.getAttribute("placeholder") || "";
+    if(el.__raPh == null){
+      el.__raPh = curPh;
+    } else if(el.__raPhApplied != null && curPh !== el.__raPhApplied && curPh !== el.__raPh){
+      el.__raPh = curPh;
+      el.__raPhApplied = null;
+    }
     if(el.__raPh){
-      var id = bySource[normalize(el.__raPh)];
+      var id = bySource && bySource[normalize(el.__raPh)];
       if(id){
-        var next = t(id) || el.__raPh;
-        if(el.placeholder !== next) el.placeholder = next;
+        if(lang === "en"){
+          if(el.__raPhApplied != null && curPh === el.__raPhApplied && el.placeholder !== el.__raPh){
+            el.placeholder = el.__raPh;
+          }
+          el.__raPhApplied = null;
+        } else {
+          var next = t(id) || el.__raPh;
+          if(el.placeholder !== next) el.placeholder = next;
+          el.__raPhApplied = next;
+        }
       }
     }
     if(el.hasAttribute && el.hasAttribute("aria-label")){
-      if(el.__raAria == null) el.__raAria = el.getAttribute("aria-label") || "";
+      var curAria = el.getAttribute("aria-label") || "";
+      if(el.__raAria == null){
+        el.__raAria = curAria;
+      } else if(el.__raAriaApplied != null && curAria !== el.__raAriaApplied && curAria !== el.__raAria){
+        el.__raAria = curAria;
+        el.__raAriaApplied = null;
+      }
       if(el.__raAria){
-        var aId = bySource[normalize(el.__raAria)];
+        var aId = bySource && bySource[normalize(el.__raAria)];
         if(aId){
-          var aNext = t(aId) || el.__raAria;
-          if(el.getAttribute("aria-label") !== aNext) el.setAttribute("aria-label", aNext);
+          if(lang === "en"){
+            if(el.__raAriaApplied != null && curAria === el.__raAriaApplied && curAria !== el.__raAria){
+              el.setAttribute("aria-label", el.__raAria);
+            }
+            el.__raAriaApplied = null;
+          } else {
+            var aNext = t(aId) || el.__raAria;
+            if(curAria !== aNext) el.setAttribute("aria-label", aNext);
+            el.__raAriaApplied = aNext;
+          }
         }
       }
     }
   }
-  var WALK_TAGS = { A:1, BUTTON:1, SPAN:1, H1:1, H2:1, H3:1, H4:1, H5:1, H6:1, P:1, LI:1, LABEL:1, SMALL:1, STRONG:1, TD:1, TH:1, OPTION:1, LEGEND:1, SUMMARY:1, FIGCAPTION:1, DT:1, DD:1, DIV:1, BLOCKQUOTE:1, CAPTION:1 };
 
   function walk(node){
+    if(!node) return;
     if(node.nodeType === 3){ translateTextNode(node); return; }
     if(node.nodeType !== 1) return;
-    if(node.tagName === "SCRIPT" || node.tagName === "STYLE" || node.tagName === "NOSCRIPT") return;
-    if(node.hasAttribute && (node.hasAttribute("data-i18n-ignore") || node.getAttribute("data-i18n-ignore") === "true")) return;
-    if(node.classList && (node.classList.contains("ra-lang") || node.classList.contains("ra-msg-footer"))) return;
+    if(shouldIgnoreElement(node)) return;
     if(node.tagName === "INPUT" && (node.type === "search" || node.type === "text" || node.type === "email" || node.type === "password")) translatePlaceholder(node);
     if(node.tagName === "TEXTAREA") translatePlaceholder(node);
     var kids = node.childNodes;
     for(var i = 0; i < kids.length; i++) walk(kids[i]);
   }
 
-  function apply(){
-    if(!window.RA_I18N) return;
+  function apply(root){
+    if(!window.RA_I18N || !document.body) return;
     if(!dict) buildIndex();
+    var target = root || document.body;
+    if(root && isInsideIgnored(root)) return;
     applying = true;
     try{
-      walk(document.body);
-      try{ document.documentElement.setAttribute("lang", lang); }catch(_){}
-    }finally{ applying = false; }
+      walk(target);
+      if(!root){
+        try{ document.documentElement.setAttribute("lang", lang); }catch(_){}
+      }
+    }finally{
+      // Discard DOM mutations caused by i18n itself before clearing `applying`
+      if(obs && typeof obs.takeRecords === "function"){
+        try{ obs.takeRecords(); }catch(_){}
+      }
+      applying = false;
+    }
+  }
+
+  function flushPendingNodes(){
+    pending = null;
+    if(!pendingNodes.size) return;
+    var nodes = Array.from(pendingNodes);
+    pendingNodes.clear();
+    nodes.forEach(function(node){
+      if(node && (node === document.body || (document.body && document.body.contains(node)))){
+        apply(node);
+      }
+    });
   }
 
   function setLanguage(next, source){
@@ -105,6 +186,11 @@
     if(next === lang) return;
     lang = next;
     try{ localStorage.setItem(STORE_KEY, lang); }catch(_){}
+    if(pending){
+      clearTimeout(pending);
+      pending = null;
+    }
+    pendingNodes.clear();
     apply();
     var sel = document.querySelector(".ra-lang-select");
     if(sel && sel.value !== lang) sel.value = lang;
@@ -134,17 +220,11 @@
       setLanguage(sel.value, "user_select");
     });
     wrap.appendChild(sel);
-    /* keep the desktop hamburger last */
     var burger = mount.querySelector(".hamburger");
     if(burger) mount.insertBefore(wrap, burger); else mount.appendChild(wrap);
   }
 
   /* ---------- account language preference ---------- */
-  /* profiles.language (synced to this device by js/db.js) is adopted when the
-     visitor has NEVER picked a language with the header selector here —
-     ra_lang absent means "no device choice yet", so the account copy is the
-     truth. Choosing in the selector writes ra_lang and this device keeps its
-     own choice from then on. */
   function adoptProfileLanguage(){
     try{
       if(localStorage.getItem(STORE_KEY)) return;
@@ -164,16 +244,35 @@
     buildIndex();
     mountSelector();
     apply();
-    if("MutationObserver" in window){
-      var obs = new MutationObserver(function(muts){
+    if("MutationObserver" in window && document.body && !obs){
+      obs = new MutationObserver(function(muts){
         if(applying) return;
-        var useful = muts.some(function(m){
-          if(m.type === "characterData") return !m.target.__raEn || normalize(m.target.nodeValue) !== normalize(m.target.__raEn);
-          return m.addedNodes && m.addedNodes.length > 0;
-        });
-        if(!useful) return;
+        var queued = false;
+        for(var i = 0; i < muts.length; i++){
+          var m = muts[i];
+          if(m.type === "characterData"){
+            var tn = m.target;
+            if(!tn || isInsideIgnored(tn)) continue;
+            if(tn.__raApplied != null && tn.nodeValue === tn.__raApplied) continue;
+            tn.__raEn = tn.nodeValue;
+            tn.__raApplied = null;
+            if(bySource && bySource[normalize(tn.nodeValue)]){
+              pendingNodes.add(tn);
+              queued = true;
+            }
+          } else if(m.addedNodes && m.addedNodes.length){
+            for(var j = 0; j < m.addedNodes.length; j++){
+              var added = m.addedNodes[j];
+              if(!added || (added.nodeType !== 1 && added.nodeType !== 3)) continue;
+              if(isInsideIgnored(added)) continue;
+              pendingNodes.add(added);
+              queued = true;
+            }
+          }
+        }
+        if(!queued) return;
         if(pending) clearTimeout(pending);
-        pending = setTimeout(apply, 120);
+        pending = setTimeout(flushPendingNodes, 60);
       });
       obs.observe(document.body, { subtree:true, childList:true, characterData:true });
     }

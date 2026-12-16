@@ -654,6 +654,16 @@ function loadKnowledgeBase() {
    TEXT HELPERS (UNICODE & DIACRITIC-AGNOSTIC)
    ========================================================= */
 
+const STOPWORDS = new Set([
+  "what", "when", "where", "which", "who", "whom", "whose", "why", "how",
+  "this", "that", "these", "those", "with", "from", "into", "about",
+  "they", "them", "their", "your", "yours", "have", "has", "had", "does",
+  "did", "will", "would", "could", "should", "can", "are", "was", "were",
+  "been", "being", "the", "and", "for", "not", "but", "you", "all", "any",
+  "more", "some", "than", "then", "just", "only", "very", "here", "there",
+  "also", "explain", "tell", "give", "know", "need", "want"
+]);
+
 function words(text) {
   const raw = String(text || "").toLowerCase();
   const clean = stripDiacritics(raw);
@@ -661,17 +671,24 @@ function words(text) {
   const tokens = combined
     .split(/[^\p{L}\p{N}]+/u)
     .filter(function (word) {
-      return word.length >= 3;
+      return word.length >= 3 && !STOPWORDS.has(word);
     });
   return [...new Set(tokens)];
 }
 
+const TERM_REGEX_CACHE = new Map();
 
 function containsAny(text, terms) {
-  const q = String(text || "").toLowerCase();
+  const q = String(text || "");
 
   return terms.some(function (term) {
-    return q.includes(term);
+    let re = TERM_REGEX_CACHE.get(term);
+    if (!re) {
+      const escaped = String(term).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      re = new RegExp("\\b" + escaped + "\\b", "i");
+      TERM_REGEX_CACHE.set(term, re);
+    }
+    return re.test(q);
   });
 }
 
@@ -1315,17 +1332,85 @@ function buildLinks(verifiedContext, intent) {
 }
 
 
+/* ---------- CORS Allowlist & Helpers ---------- */
+function isAllowedOrigin(origin) {
+  if (!origin || typeof origin !== "string") return false;
+  const extra = process.env.ALLOWED_ORIGINS || "";
+  if (extra) {
+    const list = extra.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+    if (list.includes(origin)) return true;
+  }
+  try {
+    const u = new URL(origin);
+    if (u.protocol === "https:") {
+      return u.hostname === "rightaware.com"
+        || u.hostname === "www.rightaware.com"
+        || u.hostname.endsWith(".vercel.app");
+    }
+    if (u.protocol === "http:") {
+      return u.hostname === "localhost" || u.hostname === "127.0.0.1";
+    }
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
+function applyCors(req, res) {
+  if (!res || typeof res.setHeader !== "function") return;
+  const origin = req && req.headers && (req.headers.origin || req.headers.Origin);
+  res.setHeader("Vary", "Origin");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Idempotency-Key");
+  if (origin && isAllowedOrigin(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+  }
+}
+
+function buildPlatformFallbackText(lang) {
+  const l = String(lang || "en").toLowerCase();
+  const features = PLATFORM_INFO.keyFeatures
+    .map(function (f) { return "- " + f.title + " (" + f.url + "): " + f.desc; })
+    .join("\n");
+  if (l === "pcm") {
+    return (
+      "RightAware na independent Nigerian civic-tech platform wey dey translate Nigerian constitutional and statutory law into plain, clear civic knowledge.\n\n" +
+      "RightAware no be law firm, no be court, and no be government agency. Access dey 100% free with zero tracking.\n\n" +
+      "Wetin you fit use for RightAware:\n" + features
+    );
+  }
+  return (
+    "RightAware is an independent Nigerian civic-tech platform that translates Nigerian constitutional and statutory law into plain, accessible civic knowledge.\n\n" +
+    "Important boundary: RightAware is NOT a law firm, court, or government agency, and does not provide private legal representation. Access is 100% free and NDPR privacy-compliant.\n\n" +
+    "Core platform sections:\n" + features
+  );
+}
+
 /* ---------- best-effort in-memory rate limit (per instance) ---------- */
 const RATE_LIMIT = 20;          // messages per IP per 60s
 const RATE_WINDOW = 60000;
+const MAX_BUCKETS = 2000;
 const buckets = Object.create(null);
 
-function rateLimited(ip){
+function rateLimited(ip) {
   const now = Date.now();
+  const keys = Object.keys(buckets);
+  if (keys.length >= MAX_BUCKETS) {
+    for (let k = 0; k < keys.length; k++) {
+      const filtered = buckets[keys[k]].filter(function (ts) { return now - ts < RATE_WINDOW; });
+      if (filtered.length) buckets[keys[k]] = filtered;
+      else delete buckets[keys[k]];
+    }
+    const rem = Object.keys(buckets);
+    while (rem.length >= MAX_BUCKETS) {
+      delete buckets[rem.shift()];
+    }
+  }
   const arr = buckets[ip] || [];
   const keep = [];
   for (let i = 0; i < arr.length; i++) if (now - arr[i] < RATE_WINDOW) keep.push(arr[i]);
-  if (keep.length >= RATE_LIMIT){ buckets[ip] = keep; return true; }
+  if (keep.length >= RATE_LIMIT) { buckets[ip] = keep; return true; }
   keep.push(now);
   buckets[ip] = keep;
   return false;
@@ -1381,12 +1466,19 @@ function getIpSubnet(ip) {
 }
 
 function parseCookies(cookieHeader) {
-  const list = {};
+  const list = Object.create(null);
   if (!cookieHeader || typeof cookieHeader !== "string") return list;
-  cookieHeader.split(";").forEach(function(cookie){
-    const parts = cookie.split("=");
-    const name = parts.shift().trim();
-    if (name) list[name] = decodeURIComponent(parts.join("=").trim());
+  cookieHeader.split(";").forEach(function (cookie) {
+    const idx = cookie.indexOf("=");
+    if (idx <= 0) return;
+    const name = cookie.slice(0, idx).trim();
+    const rawVal = cookie.slice(idx + 1).trim();
+    if (!name || name === "__proto__" || name === "constructor" || name === "prototype") return;
+    try {
+      list[name] = decodeURIComponent(rawVal);
+    } catch (_) {
+      list[name] = rawVal;
+    }
   });
   return list;
 }
@@ -1410,6 +1502,29 @@ function verifyGuestCookie(val, secret) {
   return null;
 }
 
+function signGuestCount(guestId, count, secret) {
+  return crypto.createHmac("sha256", secret).update(String(guestId) + ":" + String(count)).digest("hex");
+}
+
+function verifyGuestCountCookie(guestId, rawVal, secret, isFreshGuest) {
+  if (rawVal == null || rawVal === "") return 0;
+  if (isFreshGuest) return 0;
+  if (typeof rawVal !== "string") return 3;
+  const dot = rawVal.indexOf(".");
+  if (dot <= 0) return 3;
+  const countStr = rawVal.slice(0, dot);
+  const sig = rawVal.slice(dot + 1);
+  if (!/^\d{1,3}$/.test(countStr) || !/^[0-9a-f]{64}$/i.test(sig)) return 3;
+  const count = parseInt(countStr, 10);
+  const expected = signGuestCount(guestId, count, secret);
+  try {
+    const a = Buffer.from(sig, "hex");
+    const b = Buffer.from(expected, "hex");
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) return count;
+  } catch (_) {}
+  return 3;
+}
+
 function serializeGuestCookie(id, secret, isSecure) {
   const sig = signGuestId(id, secret);
   const val = encodeURIComponent(id + "." + sig);
@@ -1417,9 +1532,29 @@ function serializeGuestCookie(id, secret, isSecure) {
   return "ra_guest_token=" + val + "; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax" + secureFlag;
 }
 
+function serializeGuestCountCookie(id, count, secret, isSecure) {
+  const sig = signGuestCount(id, count, secret);
+  const val = encodeURIComponent(String(count) + "." + sig);
+  const secureFlag = isSecure ? "; Secure" : "";
+  return "ra_guest_c=" + val + "; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax" + secureFlag;
+}
 
+function commitGuestQuotaCookie(req, res, isGuest, guestId, guestQuota, usedDbQuota, hmacSecret) {
+  if (!isGuest || !guestId || !guestQuota) return undefined;
+  const current = typeof guestQuota.current_attempts === "number" ? guestQuota.current_attempts : 0;
+  const finalAttempts = usedDbQuota ? current : current + 1;
+  guestQuota.current_attempts = finalAttempts;
+  const isSecure = (req.headers && req.headers["x-forwarded-proto"] === "https") || process.env.NODE_ENV === "production" || !!process.env.VERCEL;
+  const existingCookies = res.getHeader("Set-Cookie");
+  const cookieList = Array.isArray(existingCookies) ? existingCookies : existingCookies ? [existingCookies] : [];
+  cookieList.push(serializeGuestCountCookie(guestId, finalAttempts, hmacSecret, isSecure));
+  res.setHeader("Set-Cookie", cookieList);
+  return finalAttempts;
+}
 
 async function callSupabaseRpc(functionName, params) {
+  const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (_) {} }, 3000) : null;
   try {
     const base = String(process.env.SUPABASE_URL || "").replace(/\/$/, "");
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
@@ -1431,7 +1566,8 @@ async function callSupabaseRpc(functionName, params) {
         "apikey": serviceKey,
         "Authorization": "Bearer " + serviceKey
       },
-      body: JSON.stringify(params)
+      body: JSON.stringify(params),
+      signal: ctrl ? ctrl.signal : undefined
     });
     if (!res.ok) {
       const errText = await res.text();
@@ -1439,9 +1575,11 @@ async function callSupabaseRpc(functionName, params) {
       return null;
     }
     return await res.json();
-  } catch(err) {
+  } catch (err) {
     console.warn("[RA_RPC_EXCEPTION]", functionName, err);
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -1450,7 +1588,13 @@ async function callSupabaseRpc(functionName, params) {
    API ENDPOINT
    ========================================================= */
 
-module.exports = async function (req, res) {
+async function chatHandler(req, res) {
+  applyCors(req, res);
+
+  if (req.method === "OPTIONS") {
+    if (typeof res.end === "function") return res.status(204).end();
+    return res.status(204).json({ ok: true });
+  }
 
   /* ---------------------------------------------------------
      METHOD
@@ -1582,21 +1726,17 @@ module.exports = async function (req, res) {
   let isGuest = false;
   let guestId = null;
   let guestQuota = null;
+  let usedDbQuota = false;
+  let hmacSecret = null;
 
   if (!acct) {
     isGuest = true;
     const clientIp = getClientIp(req);
     const ipSubnet = getIpSubnet(clientIp);
 
-
-
-    // In production, require authoritative server secrets to prevent forged HMAC signatures.
-    // In local dev/preview environments, use an ephemeral in-memory random salt generated per worker cold start.
-    let hmacSecret = process.env.GUEST_HMAC_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
-    const isProduction = process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
+    hmacSecret = process.env.GUEST_HMAC_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
 
     if (!hmacSecret && apiKey) {
-      // In production/preview without GUEST_HMAC_SECRET, derive a cryptographically secure HMAC secret from the server-only AI_API_KEY
       hmacSecret = crypto.createHash("sha256").update("rightaware-guest-salt:" + apiKey).digest("hex");
     }
     if (!hmacSecret) {
@@ -1618,7 +1758,7 @@ module.exports = async function (req, res) {
       res.setHeader("Set-Cookie", serializeGuestCookie(guestId, hmacSecret, isSecure));
     }
 
-    // 3. Database Quota Mutation with Graceful Fallback
+    // 3. Database Quota Mutation with Signed Cookie Fallback
     let rpcRes = null;
     try {
       if (process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.SUPABASE_URL) {
@@ -1632,6 +1772,7 @@ module.exports = async function (req, res) {
     }
 
     if (rpcRes && Array.isArray(rpcRes) && rpcRes.length > 0) {
+      usedDbQuota = true;
       guestQuota = rpcRes[0];
       if (guestQuota.status_code === "subnet_burst_limit") {
         return res.status(429).json({
@@ -1644,7 +1785,7 @@ module.exports = async function (req, res) {
         return res.status(403).json({
           ok: false,
           code: "free_limit_reached",
-          attempts: guestQuota.current_attempts || 4,
+          attempts: guestQuota.current_attempts || 3,
           max: 3,
           error: "Free preview limit reached (3/3). Sign in with a free account to continue asking unlimited questions.",
           text: "Free preview limit reached (3/3). Please sign in with a free RightAware account to continue where you left off with unlimited answers.",
@@ -1656,9 +1797,7 @@ module.exports = async function (req, res) {
         });
       }
     } else {
-      // Graceful Cookie-Scoped Quota Fallback (when Supabase Service Role is not connected)
-      const countCookieName = "ra_guest_c";
-      const currentCount = parseInt(cookies[countCookieName] || "0", 10) || 0;
+      const currentCount = verifyGuestCountCookie(guestId, cookies.ra_guest_c, hmacSecret, needSetCookie);
 
       if (currentCount >= 3) {
         return res.status(403).json({
@@ -1686,20 +1825,10 @@ module.exports = async function (req, res) {
   /* ---------------------------------------------------------
      FAST PATH: GREETING / CASUAL INTENT
      Zero upstream LLM call. Sub-5ms deterministic response.
-     Guest quota cookie and DB states remain strictly synchronized.
+     Guest quota cookie and DB states remain strictly synchronized (no double-increment).
      --------------------------------------------------------- */
   if (intent === "INTENT_GREETING_CASUAL") {
-    if (isGuest && guestId) {
-      const countCookieName = "ra_guest_c";
-      const currentCount = (guestQuota && typeof guestQuota.current_attempts === "number") ? guestQuota.current_attempts : 0;
-      const nextCount = currentCount + 1;
-      const isSecure = (req.headers && req.headers["x-forwarded-proto"] === "https") || process.env.NODE_ENV === "production" || !!process.env.VERCEL;
-      const existingCookies = res.getHeader("Set-Cookie");
-      const cookieList = Array.isArray(existingCookies) ? existingCookies : existingCookies ? [existingCookies] : [];
-      cookieList.push(`${countCookieName}=${nextCount}; Path=/; Max-Age=86400; SameSite=Lax${isSecure ? "; Secure" : ""}`);
-      res.setHeader("Set-Cookie", cookieList);
-      if (guestQuota) guestQuota.current_attempts = nextCount;
-    }
+    const finalAttempts = commitGuestQuotaCookie(req, res, isGuest, guestId, guestQuota, usedDbQuota, hmacSecret);
 
     return res.status(200).json({
       ok: true,
@@ -1714,7 +1843,7 @@ module.exports = async function (req, res) {
       model: "static",
       isGreeting: true,
       isGuest: isGuest,
-      guestAttempts: guestQuota ? guestQuota.current_attempts : undefined,
+      guestAttempts: finalAttempts,
       guestMax: isGuest ? 3 : undefined
     });
   }
@@ -1947,6 +2076,23 @@ module.exports = async function (req, res) {
        ------------------------------------------------------- */
 
     if (!lastResponse || !lastResponse.ok || !answer) {
+      if (intent === "INTENT_PLATFORM_INQUIRY") {
+        const finalAttempts = commitGuestQuotaCookie(req, res, isGuest, guestId, guestQuota, usedDbQuota, hmacSecret);
+        const platformLinks = buildLinks(verifiedContext, intent);
+        return res.status(200).json({
+          ok: true,
+          text: buildPlatformFallbackText(lang),
+          links: platformLinks.links,
+          sources: [],
+          disclaimer: getDisclaimer(lang),
+          model: "platform-fallback",
+          isFallback: true,
+          isGuest: isGuest,
+          guestAttempts: finalAttempts,
+          guestMax: isGuest ? 3 : undefined
+        });
+      }
+
       const providerMessage =
         lastProviderData &&
         lastProviderData.error &&
@@ -1962,8 +2108,8 @@ module.exports = async function (req, res) {
         providerMessage
       );
 
-      // Refund guest quota attempt if upstream provider fails
-      if (isGuest && guestId) {
+      // Refund guest quota attempt if DB quota was incremented and upstream provider fails
+      if (isGuest && guestId && usedDbQuota) {
         try {
           await callSupabaseRpc("refund_guest_quota", { p_guest_id: guestId });
         } catch (_) {}
@@ -1995,19 +2141,7 @@ module.exports = async function (req, res) {
        SUCCESS
        ------------------------------------------------------- */
 
-    // Single Ownership Quota Invariant:
-    // Only charge and increment guest quota upon VERIFIED SUCCESSFUL answer generation
-    if (isGuest && guestId) {
-      const countCookieName = "ra_guest_c";
-      const currentCount = (guestQuota && typeof guestQuota.current_attempts === "number") ? guestQuota.current_attempts : 0;
-      const nextCount = currentCount + 1;
-      const isSecure = (req.headers && req.headers["x-forwarded-proto"] === "https") || process.env.NODE_ENV === "production" || !!process.env.VERCEL;
-      const existingCookies = res.getHeader("Set-Cookie");
-      const cookieList = Array.isArray(existingCookies) ? existingCookies : existingCookies ? [existingCookies] : [];
-      cookieList.push(`${countCookieName}=${nextCount}; Path=/; Max-Age=86400; SameSite=Lax${isSecure ? "; Secure" : ""}`);
-      res.setHeader("Set-Cookie", cookieList);
-      if (guestQuota) guestQuota.current_attempts = nextCount;
-    }
+    const finalAttempts = commitGuestQuotaCookie(req, res, isGuest, guestId, guestQuota, usedDbQuota, hmacSecret);
 
     return res.status(200).json({
 
@@ -2028,7 +2162,7 @@ module.exports = async function (req, res) {
       model: activeModel,
 
       isGuest: isGuest,
-      guestAttempts: guestQuota ? guestQuota.current_attempts : undefined,
+      guestAttempts: finalAttempts,
       guestMax: isGuest ? 3 : undefined
     });
 
@@ -2040,8 +2174,25 @@ module.exports = async function (req, res) {
       error
     );
 
-    // Refund guest quota on network / unhandled exceptions
-    if (isGuest && guestId) {
+    if (intent === "INTENT_PLATFORM_INQUIRY") {
+      const finalAttempts = commitGuestQuotaCookie(req, res, isGuest, guestId, guestQuota, usedDbQuota, hmacSecret);
+      const platformLinks = buildLinks(verifiedContext, intent);
+      return res.status(200).json({
+        ok: true,
+        text: buildPlatformFallbackText(lang),
+        links: platformLinks.links,
+        sources: [],
+        disclaimer: getDisclaimer(lang),
+        model: "platform-fallback",
+        isFallback: true,
+        isGuest: isGuest,
+        guestAttempts: finalAttempts,
+        guestMax: isGuest ? 3 : undefined
+      });
+    }
+
+    // Refund guest quota on network / unhandled exceptions when DB quota was incremented
+    if (isGuest && guestId && usedDbQuota) {
       try {
         await callSupabaseRpc("refund_guest_quota", { p_guest_id: guestId });
       } catch (_) {}
@@ -2055,4 +2206,18 @@ module.exports = async function (req, res) {
       disclaimer: DISCLAIMER
     });
   }
+}
+
+chatHandler._internals = {
+  parseCookies: parseCookies,
+  containsAny: containsAny,
+  words: words,
+  findKnowledge: findKnowledge,
+  classifyIntent: classifyIntent,
+  buildPlatformFallbackText: buildPlatformFallbackText,
+  resetBuckets: function () {
+    for (const k of Object.keys(buckets)) delete buckets[k];
+  }
 };
+
+module.exports = chatHandler;

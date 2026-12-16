@@ -1,3 +1,14 @@
+-- ============================================================================
+-- RETIRED HISTORICAL SCRIPT (DO NOT RUN AGAINST PRODUCTION)
+-- Superseded by forward-only migrations in supabase/migrations/
+-- (specifically supabase/migrations/20261216_security_and_rls_hardening.sql).
+-- Kept in supabase/archive/ strictly for historical audit reference.
+-- ============================================================================
+DO $$
+BEGIN
+  RAISE EXCEPTION 'RETIRED HISTORICAL SCRIPT — do not run against production. Use forward-only migrations in supabase/migrations/ instead.';
+END
+$$;
 -- RightAware — security-audit hardening (OPTIONAL, additive).
 -- Date: 2026-10-07  ·  Source: security audit (hardening branch)
 -- Status: REVIEW FIRST - NOT APPLIED (human review required before any run;

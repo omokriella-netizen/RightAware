@@ -1,3 +1,14 @@
+-- ============================================================================
+-- RETIRED HISTORICAL SCRIPT (DO NOT RUN AGAINST PRODUCTION)
+-- Superseded by forward-only migrations in supabase/migrations/
+-- (specifically supabase/migrations/20261216_security_and_rls_hardening.sql).
+-- Kept in supabase/archive/ strictly for historical audit reference.
+-- ============================================================================
+DO $$
+BEGIN
+  RAISE EXCEPTION 'RETIRED HISTORICAL SCRIPT — do not run against production. Use forward-only migrations in supabase/migrations/ instead.';
+END
+$$;
 -- RightAware — applications & RBAC add-on (OPTIONAL, additive).
 -- Run ONCE in the Supabase SQL editor (SQL > New query > paste > Run).
 -- Safe to re-run (every statement uses drop-if-exists / create or replace).
